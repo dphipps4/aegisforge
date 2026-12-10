@@ -1,0 +1,21 @@
+{
+  "comment": "One place for the detector images the proofs run in. Digests are the ones the production stack was proven against.",
+  "images": {
+    "wazuh": {
+      "ref": "wazuh/wazuh-manager:4.14.8@sha256:6b53d4cc5c013b08157471d11f7a7c2c45f9e8238f3958e3b2f04ec1773ecbd4",
+      "platform": "linux/amd64"
+    },
+    "falco": {
+      "ref": "falcosecurity/falco:0.45.2@sha256:1562a643953f938e02f47319b5214d93a235f11f646d60e9b8a516fd5a64698e",
+      "platform": null
+    },
+    "crowdsec": {
+      "ref": "crowdsecurity/crowdsec:v1.8.1@sha256:0f2523fa61ef507f15d953045cface490cc880670c62f2755ced17524107f71a",
+      "platform": null
+    },
+    "postgres": {
+      "ref": "postgres:16-alpine",
+      "platform": null
+    }
+  }
+}

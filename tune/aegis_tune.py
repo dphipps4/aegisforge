@@ -1,0 +1,266 @@
+#!/usr/bin/env python3
+"""The tuning script. It runs on the security server and is started by a row, never by a person's command:
+the console inserts an aegis.tuning_run row in state 'asked' and this script takes it.
+
+In order, exactly: read the lessons, render the three detectors' files, check the floors, prove the
+result with each detector's own tool, install, record. A refused floor or a failed proof installs
+NOTHING; the run row says which check failed. A preview run renders and proves and never installs.
+
+    aegis_tune.py --once                  take the oldest 'asked' run and finish it
+    aegis_tune.py --watch [--interval N]  do that forever
+    aegis_tune.py --render-only DIR       render the database's lessons into DIR, touch nothing else
+    aegis_tune.py --from-sql              read, render, check floors and prove from the database named by the
+                                          PG* variables, claim and write no run row, print the checks as JSON
+
+The database is reached with libpq's own environment variables (PGHOST, PGUSER, PGPASSWORD ...); the
+password is never a command-line argument. Settings (server role to host name, install target) come
+from --settings, a YAML or JSON file; role names are the only place a host name appears.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import signal
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import psycopg  # noqa: E402
+import yaml  # noqa: E402
+from psycopg.rows import dict_row  # noqa: E402
+from psycopg.types.json import Jsonb  # noqa: E402
+
+from tune import floors, install, prove, render  # noqa: E402
+
+TABLES = {"falco": "aegis.falco_tuning", "crowdsec": "aegis.crowdsec_tuning", "wazuh": "aegis.wazuh_tuning"}
+LESSON_COLUMNS = ("id::text AS id, slug, title, kind, match, action, reason, seen_count, seen_period, origin, "
+                  "floor, enabled, created_at, updated_at")
+
+
+# ---------------------------------------------------------------------------------------------
+# Read
+# ---------------------------------------------------------------------------------------------
+def read_lessons(conn: psycopg.Connection) -> list[dict]:
+    lessons: list[dict] = []
+    with conn.cursor(row_factory=dict_row) as cur:
+        for detector, table in TABLES.items():
+            cur.execute(f"SELECT {LESSON_COLUMNS} FROM {table} ORDER BY slug")
+            for row in cur.fetchall():
+                row["detector"] = detector
+                row["samples"] = []
+                lessons.append(row)
+        cur.execute("SELECT detector, tuning_id::text AS tuning_id, kind, line, expect, note "
+                    "FROM aegis.tuning_sample ORDER BY created_at, id")
+        by_key = {(l["detector"], l["id"]): l for l in lessons}
+        for sample in cur.fetchall():
+            lesson = by_key.get((sample["detector"], sample["tuning_id"]))
+            if lesson:
+                lesson["samples"].append({"kind": sample["kind"], "line": sample["line"],
+                                          "expect": sample["expect"], "note": sample["note"]})
+    return lessons
+
+
+def last_installed(conn: psycopg.Connection) -> dict | None:
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("SELECT finished_at, files FROM aegis.tuning_run WHERE state = 'installed' AND NOT preview "
+                    "ORDER BY finished_at DESC LIMIT 1")
+        return cur.fetchone()
+
+
+def describe_changes(lessons: list[dict], previous: dict | None, files: dict[str, str]) -> list[dict]:
+    """Lessons that differ from the last installed run, then files whose checksum differs."""
+    changes: list[dict] = []
+    since = previous["finished_at"] if previous else None
+    for lesson in sorted(lessons, key=lambda l: (l["detector"], l["slug"])):
+        if since is None or lesson["updated_at"] > since:
+            added = since is None or lesson["created_at"] > since
+            changes.append({"detector": lesson["detector"], "slug": lesson["slug"],
+                            "change": "added" if added else "changed"})
+    old = (previous or {}).get("files") or {}
+    new = render.checksums(files)
+    for path in sorted(set(old) | set(new)):
+        if path not in old:
+            changes.append({"file": path, "change": "added"})
+        elif path not in new:
+            changes.append({"file": path, "change": "removed"})
+        elif old[path] != new[path]:
+            changes.append({"file": path, "change": "changed"})
+    return changes
+
+
+# ---------------------------------------------------------------------------------------------
+# The pipeline: render, floors, prove, install
+# ---------------------------------------------------------------------------------------------
+def run_pipeline(lessons: list[dict], settings: dict | None, installer: install.Installer | None, *,
+                 preview: bool = False, docker: bool = True, allow_unproven: bool = False,
+                 runner: prove.Runner = prove.subprocess_runner) -> dict[str, Any]:
+    """Everything but the database. Returns {"state", "files", "rendered", "checks", "error", "installed"}."""
+    cfg = render.merged_settings(settings)
+    out: dict[str, Any] = {"state": "failed", "files": {}, "rendered": {}, "checks": [], "error": "", "installed": None}
+    try:
+        rendered = render.render_all(lessons, cfg)
+    except Exception as error:  # a malformed lesson is a failed run with a sentence, not a crash
+        out["checks"].append(prove.result("render", False, f"could not render the lessons: {error}"))
+        out["error"] = out["checks"][-1]["detail"]
+        return out
+    out["rendered"], out["files"] = rendered, render.checksums(rendered)
+    out["checks"].append(prove.result("render", True, f"{len(rendered)} files rendered"))
+
+    checks = floors.check_floors(lessons)
+    out["checks"] += [{**c, "result": "passed" if c["ok"] else "failed"} for c in checks]
+    broken = [c for c in checks if not c["ok"]]
+    if broken:
+        out["state"] = "refused"
+        out["error"] = "Refused, nothing installed. " + " ".join(c["detail"] for c in broken)
+        return out
+
+    proofs = prove.prove(rendered, lessons, cfg, runner=runner, docker=docker)
+    out["checks"] += proofs
+    failed = [c for c in proofs if c["ok"] is False]
+    unrun = [c for c in proofs if c["ok"] is None]
+    if failed:
+        out["error"] = "A proof failed, nothing installed. " + " ".join(f"{c['name']}: {c['detail']}" for c in failed)
+        return out
+    if unrun and not allow_unproven:
+        out["error"] = ("A proof could not run, so nothing was installed: "
+                        + "; ".join(f"{c['name']}: {c['detail']}" for c in unrun))
+        return out
+
+    if preview or installer is None:
+        out["checks"].append(prove.result("install", True, "preview: rendered and proved, nothing installed"))
+        out["state"] = "installed"
+        return out
+    try:
+        out["installed"] = installer.install(rendered)
+    except install.InstallError as error:
+        out["checks"].append(prove.result("install", False, str(error)))
+        out["error"] = f"Install failed: {error}. Servers not yet reached stay on their previous files."
+        return out
+    changed = len(out["installed"]["changed"])
+    out["checks"].append(prove.result("install", True, f"{changed} files written, "
+                                      f"{len(out['installed']['unchanged'])} already identical"))
+    out["state"] = "installed"
+    return out
+
+
+# ---------------------------------------------------------------------------------------------
+# Claim and record
+# ---------------------------------------------------------------------------------------------
+def claim_next(conn: psycopg.Connection) -> dict | None:
+    with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("SELECT id::text AS id, preview FROM aegis.tuning_run WHERE state = 'asked' "
+                    "ORDER BY asked_at, id LIMIT 1 FOR UPDATE SKIP LOCKED")
+        row = cur.fetchone()
+        if row:
+            cur.execute("UPDATE aegis.tuning_run SET state = 'running', started_at = now() WHERE id = %s", (row["id"],))
+        return row
+
+
+def record(conn: psycopg.Connection, run_id: str, outcome: dict, changes: list[dict]) -> None:
+    with conn.transaction(), conn.cursor() as cur:
+        cur.execute("UPDATE aegis.tuning_run SET state = %s, finished_at = now(), changes = %s, files = %s, "
+                    "checks = %s, error = %s WHERE id = %s",
+                    (outcome["state"], Jsonb(changes), Jsonb(outcome["files"]), Jsonb(outcome["checks"]),
+                     outcome["error"], run_id))
+
+
+def process_once(conn: psycopg.Connection, settings: dict | None, installer: install.Installer | None, *,
+                 docker: bool = True, allow_unproven: bool = False, runner: prove.Runner = prove.subprocess_runner,
+                 log=print) -> str | None:
+    """Take the oldest asked run and finish it. Returns its final state, or None when nothing was asked."""
+    run = claim_next(conn)
+    if not run:
+        return None
+    try:
+        lessons = read_lessons(conn)
+        outcome = run_pipeline(lessons, settings, installer, preview=run["preview"], docker=docker,
+                               allow_unproven=allow_unproven, runner=runner)
+        changes = describe_changes(lessons, last_installed(conn), outcome["rendered"]) if outcome["rendered"] else []
+    except Exception as error:   # the row must never be left 'running'
+        outcome, changes = {"state": "failed", "files": {}, "error": f"The tuning script crashed: {error}",
+                            "checks": [prove.result("script", False, str(error))]}, []
+    record(conn, run["id"], outcome, changes)
+    log(f"run {run['id']}: {outcome['state']}" + (f" ({outcome['error'][:200]})" if outcome["error"] else ""))
+    return outcome["state"]
+
+
+# ---------------------------------------------------------------------------------------------
+def load_settings(path: str | None) -> dict:
+    if not path:
+        return {}
+    text = Path(path).read_text()
+    return yaml.safe_load(text) or {}
+
+
+def make_installer(settings: dict, install_dir: str | None) -> install.Installer:
+    if install_dir:
+        return install.LocalDirectory(install_dir)
+    cfg = settings.get("install", {})
+    if cfg.get("mode") == "remote":
+        merged = render.merged_settings(settings)
+        return install.Remote(merged["hosts"], user=cfg.get("user", "aegis-tune"), key=cfg.get("key"),
+                              reload=cfg.get("reload"))
+    if cfg.get("mode") == "local" and cfg.get("dir"):
+        return install.LocalDirectory(cfg["dir"])
+    raise SystemExit("No install target: pass --install-dir DIR, or set install.mode in the settings file.")
+
+
+def write_files(directory: str, files: dict[str, str]) -> None:
+    for path, text in files.items():
+        target = Path(directory) / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--once", action="store_true")
+    mode.add_argument("--watch", action="store_true")
+    mode.add_argument("--render-only", metavar="DIR")
+    mode.add_argument("--from-sql", action="store_true")
+    parser.add_argument("--settings")
+    parser.add_argument("--install-dir", help="install into this directory instead of the servers")
+    parser.add_argument("--interval", type=int, default=5, help="seconds between looks in --watch")
+    parser.add_argument("--no-docker", action="store_true", help="skip the proofs that need Docker")
+    parser.add_argument("--allow-unproven", action="store_true", help="install even when a proof could not run")
+    args = parser.parse_args(argv)
+    settings = load_settings(args.settings)
+
+    with psycopg.connect() as conn:
+        if args.render_only:
+            lessons = read_lessons(conn)
+            files = render.render_all(lessons, settings)
+            write_files(args.render_only, files)
+            broken = [c for c in floors.check_floors(lessons) if not c["ok"]]
+            for check in broken:
+                print(f"REFUSED {check['name']}: {check['detail']}", file=sys.stderr)
+            print(json.dumps(render.checksums(files), indent=2))
+            return 2 if broken else 0
+        if args.from_sql:
+            lessons = read_lessons(conn)
+            outcome = run_pipeline(lessons, settings, None, preview=True, docker=not args.no_docker,
+                                   allow_unproven=args.allow_unproven)
+            print(json.dumps({"state": outcome["state"], "error": outcome["error"], "checks": outcome["checks"]},
+                             indent=2, default=str))
+            return 0 if outcome["state"] == "installed" else 1
+        installer = make_installer(settings, args.install_dir)
+        stop = {"now": False}
+        signal.signal(signal.SIGTERM, lambda *_: stop.update(now=True))
+        while True:
+            state = process_once(conn, settings, installer, docker=not args.no_docker,
+                                 allow_unproven=args.allow_unproven)
+            if args.once:
+                return 0 if state in (None, "installed") else 1
+            if state is None:
+                if stop["now"]:
+                    return 0
+                time.sleep(args.interval)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
