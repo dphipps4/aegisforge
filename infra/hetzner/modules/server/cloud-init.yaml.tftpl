@@ -1,0 +1,80 @@
+#cloud-config
+# Takes a fresh server to "ready": Docker, the administration network joined, the data volume
+# mounted (data only), password SSH off, and the folders AegisForge expects.
+#
+# The administration key below is single-use and expires within the hour, so a copy of this file
+# read from the cloud's metadata service later is worthless. It is still sensitive until then.
+
+hostname: ${hostname}
+ssh_pwauth: false
+package_update: true
+packages:
+  - ca-certificates
+  - curl
+  - jq
+  - rsync
+  - qemu-guest-agent
+
+%{ if volume_id != "" ~}
+mounts:
+  # By the stable device path. nofail, so a slow attach never blocks boot.
+  - ["/dev/disk/by-id/scsi-0HC_Volume_${volume_id}", "${volume_mount_path}", "ext4", "discard,nofail,defaults", "0", "0"]
+
+%{ endif ~}
+write_files:
+  # Password SSH off, whatever the image default. Port 22 is closed to the internet as well; this
+  # is the second layer, for the administration path and the console.
+  - path: /etc/ssh/sshd_config.d/10-aegisforge.conf
+    permissions: '0644'
+    content: |
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PermitRootLogin prohibit-password
+
+  # The private network card. It is attached as a separate resource and can appear after
+  # cloud-init's network stage, leaving it present but unconfigured. This drop-in makes the system
+  # ask for an address whenever the card appears, on first boot or on a late attach.
+  - path: /etc/netplan/60-private.yaml
+    permissions: '0600'
+    content: |
+      network:
+        version: 2
+        ethernets:
+          enp7s0:
+            dhcp4: true
+            optional: true
+
+runcmd:
+  - systemctl reload ssh || systemctl reload sshd || true
+  - mkdir -p /opt/aegisforge /etc/aegisforge /var/log/aegisforge /var/lib/aegisforge
+  - chmod 750 /etc/aegisforge
+
+  # Docker, from the official convenience script over TLS.
+  - curl -fsSL --proto '=https' --tlsv1.2 https://get.docker.com -o /tmp/get-docker.sh
+  - sh /tmp/get-docker.sh
+  - rm -f /tmp/get-docker.sh
+  - systemctl enable --now docker qemu-guest-agent
+
+  # Private network card: wait for it, then apply the drop-in above.
+  - |
+    for i in $(seq 1 30); do
+      if ip link show enp7s0 >/dev/null 2>&1; then break; fi
+      sleep 2
+    done
+    netplan apply || true
+
+%{ if volume_id != "" ~}
+  # The data volume: wait for the device to appear, then mount everything in fstab.
+  - |
+    for i in $(seq 1 60); do
+      if [ -e "/dev/disk/by-id/scsi-0HC_Volume_${volume_id}" ]; then break; fi
+      sleep 2
+    done
+    mkdir -p "${volume_mount_path}"
+    mount -a || true
+
+%{ endif ~}
+  # The administration network: the one way in for people and for SSH. Access is decided by that
+  # network's own policy, which signs in with Google.
+  - curl -fsSL --proto '=https' --tlsv1.2 https://tailscale.com/install.sh | sh
+  - tailscale up --authkey='${admin_join_key}' --ssh --hostname='${hostname}'

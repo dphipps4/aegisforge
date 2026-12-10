@@ -1,0 +1,29 @@
+# Copy to terraform.tfvars (which is not committed) and edit. Secrets do not go in this file:
+#   export TF_VAR_hcloud_token=...            the cloud token
+#   export TF_VAR_admin_join_keys='{"web":"...","data":"...","security":"..."}'
+# `aegis up` reads both from your encrypted settings file and exports them for you.
+
+existing_product = false
+name_prefix      = "aegis"
+ssh_key_names    = []
+
+# Sizes. cpx22 runs Falco beside a small product. security gets 8 GB for the Wazuh indexer.
+web_server_type      = "cpx22"
+data_server_type     = "cpx22"
+security_server_type = "cpx32"
+
+# Where things run. The second location must be in the same network zone (eu-central: fsn1, nbg1, hel1).
+location          = "fsn1"
+failover_location = "nbg1"
+
+# The private network. These are the documented defaults.
+network_ip_range = "10.0.0.0/16"
+subnet_ip_range  = "10.0.1.0/24"
+private_ips = {
+  web      = "10.0.1.10"
+  data     = "10.0.1.20"
+  security = "10.0.1.30"
+}
+
+data_volume_size              = 40
+data_volume_delete_protection = true
