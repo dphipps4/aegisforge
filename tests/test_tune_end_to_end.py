@@ -1,0 +1,227 @@
+"""The tuning script against a real throwaway Postgres 16, as the roles it will really use.
+
+One container for the whole module (loaded with schema, roles and the starter set), each test
+resets the lessons it touched. Skips cleanly when Docker is absent.
+"""
+import json
+import subprocess
+import sys
+import time
+import uuid
+from pathlib import Path
+
+import psycopg
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_tune_support import ROOT, docker_ok  # noqa: E402
+
+from tune import aegis_tune, prove  # noqa: E402
+
+pytestmark = pytest.mark.skipif(not docker_ok(), reason="needs Docker for a throwaway Postgres")
+PASSWORD = "throwaway"
+
+
+@pytest.fixture(scope="module")
+def pg():
+    name = f"aegis-tune-test-{uuid.uuid4().hex[:8]}"
+    started = subprocess.run(["docker", "run", "-d", "--rm", "--name", name, "-e", f"POSTGRES_PASSWORD={PASSWORD}",
+                              "-p", "127.0.0.1::5432", "postgres:16-alpine"], capture_output=True, text=True)
+    if started.returncode:
+        pytest.skip(f"could not start Postgres: {started.stderr.strip()[:120]}")
+    try:
+        port = subprocess.run(["docker", "port", name, "5432/tcp"], capture_output=True, text=True).stdout.split(":")[-1].strip()
+        connect = {"host": "127.0.0.1", "port": port, "user": "postgres", "password": PASSWORD, "dbname": "postgres"}
+        conn = None
+        for _ in range(60):   # the image starts Postgres twice; wait for the second
+            try:
+                conn = psycopg.connect(**connect, autocommit=True, connect_timeout=2)
+                conn.execute("SELECT 1")
+                break
+            except psycopg.Error:
+                time.sleep(1)
+        assert conn is not None, "Postgres did not come up in 60 seconds"
+        for sql in ("db/schema.sql", "db/roles.sql", "db/seed_tuning.sql", "db/seed_tuning.sql"):
+            conn.execute((ROOT / sql).read_text())
+        conn.execute(f"ALTER ROLE svc_tune PASSWORD '{PASSWORD}'")
+        conn.execute(f"ALTER ROLE svc_console PASSWORD '{PASSWORD}'")
+        yield {**connect, "admin": conn}
+        conn.close()
+    finally:
+        subprocess.run(["docker", "stop", name], capture_output=True)
+
+
+def as_role(pg, user):
+    return psycopg.connect(host=pg["host"], port=pg["port"], user=user, password=PASSWORD, dbname="postgres",
+                           autocommit=True)
+
+
+@pytest.fixture
+def env(pg, monkeypatch):
+    for key, value in {"PGHOST": pg["host"], "PGPORT": pg["port"], "PGUSER": "svc_tune", "PGPASSWORD": PASSWORD,
+                       "PGDATABASE": "postgres"}.items():
+        monkeypatch.setenv(key, value)
+    admin = pg["admin"]
+    admin.execute("DELETE FROM aegis.tuning_run")
+    yield pg
+    admin.execute("DELETE FROM aegis.tuning_run")
+    admin.execute("DELETE FROM aegis.tuning_sample WHERE note LIKE 'test:%'")
+    for table in ("falco_tuning", "crowdsec_tuning", "wazuh_tuning"):
+        admin.execute(f"DELETE FROM aegis.{table} WHERE origin = 'console'")
+    admin.execute("UPDATE aegis.wazuh_tuning SET enabled = true WHERE floor")
+
+
+def ask(pg, preview=False):
+    with as_role(pg, "svc_console") as console:
+        return console.execute("INSERT INTO aegis.tuning_run (asked_by, preview) VALUES ('tester', %s) RETURNING id",
+                               (preview,)).fetchone()[0]
+
+
+def run_row(pg, run_id):
+    cols = ("state", "files", "checks", "error", "changes", "started_at", "finished_at", "preview")
+    return dict(zip(cols, pg["admin"].execute(f"SELECT {', '.join(cols)} FROM aegis.tuning_run WHERE id = %s",
+                                              (run_id,)).fetchone()))
+
+
+def tune(args, tmp_path):
+    return aegis_tune.main(args + ["--install-dir", str(tmp_path / "out")])
+
+
+def installed_files(tmp_path):
+    out = tmp_path / "out"
+    return sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file()) if out.exists() else []
+
+
+def add_falco_lesson(pg, slug, match, ours, neighbor, kind="quiet", title="A test lesson"):
+    admin = pg["admin"]
+    tid = admin.execute("INSERT INTO aegis.falco_tuning (slug, title, kind, match, action, reason, origin, created_by) "
+                        "VALUES (%s, %s, %s, %s::jsonb, '{\"do\": \"quiet\"}', 'test', 'console', 'tester') RETURNING id",
+                        (slug, title, kind, json.dumps(match))).fetchone()[0]
+    for sample_kind, event in (("ours", ours), ("neighbor", neighbor)):
+        admin.execute("INSERT INTO aegis.tuning_sample (detector, tuning_id, kind, line, expect, note) "
+                      "VALUES ('falco', %s, %s, %s, '{}', 'test: sample')", (tid, sample_kind, json.dumps(event)))
+
+
+def test_the_seed_loads_twice_and_every_quiet_lesson_has_both_samples(pg):
+    admin = pg["admin"]
+    counts = admin.execute("SELECT (SELECT count(*) FROM aegis.falco_tuning), (SELECT count(*) FROM aegis.crowdsec_tuning),"
+                           " (SELECT count(*) FROM aegis.wazuh_tuning), (SELECT count(*) FROM aegis.tuning_sample)").fetchone()
+    assert counts[:3] == (7, 6, 25) and counts[3] == 89
+    short = admin.execute(
+        "SELECT t.slug FROM (SELECT 'falco', id, slug, kind FROM aegis.falco_tuning UNION ALL "
+        "SELECT 'crowdsec', id, slug, kind FROM aegis.crowdsec_tuning UNION ALL "
+        "SELECT 'wazuh', id, slug, kind FROM aegis.wazuh_tuning) AS t WHERE t.kind IN ('quiet', 'trust') AND "
+        "(SELECT count(DISTINCT s.kind) FROM aegis.tuning_sample s WHERE s.tuning_id = t.id) < 2").fetchall()
+    assert short == []
+    assert admin.execute("SELECT count(*) FROM aegis.wazuh_tuning WHERE floor").fetchone()[0] == 2
+
+
+def test_a_good_run_reaches_installed_and_writes_the_files(env, tmp_path):
+    run_id = ask(env)
+    assert tune(["--once", "--no-docker", "--allow-unproven"], tmp_path) == 0
+    row = run_row(env, run_id)
+    assert row["state"] == "installed" and row["error"] == "" and row["started_at"] and row["finished_at"]
+    assert "wazuh/local_rules.xml" in installed_files(tmp_path) and len(row["files"]) == len(installed_files(tmp_path))
+    assert all(len(sha) == 64 for sha in row["files"].values())
+    names = {c["name"]: c for c in row["checks"]}
+    assert names["floor:no-address-matches"]["ok"] is True and names["install"]["ok"] is True
+    assert names["wazuh.logtest"]["ok"] is None and names["wazuh.logtest"]["result"] == "could not run"
+    assert any(c.get("change") == "added" for c in row["changes"])
+
+
+def test_a_good_run_with_the_real_detector_tools(env, tmp_path):
+    run_id = ask(env)
+    assert tune(["--once"], tmp_path) == 0
+    row = run_row(env, run_id)
+    names = {c["name"]: c for c in row["checks"]}
+    assert row["state"] == "installed", row["error"]
+    assert names["wazuh.logtest"]["ok"] is True and names["falco.load"]["ok"] is True
+
+
+def test_the_second_run_changes_nothing_and_says_so(env, tmp_path):
+    ask(env)
+    tune(["--once", "--no-docker", "--allow-unproven"], tmp_path)
+    stamps = {p: (tmp_path / "out" / p).stat().st_mtime_ns for p in installed_files(tmp_path)}
+    second = ask(env)
+    tune(["--once", "--no-docker", "--allow-unproven"], tmp_path)
+    row = run_row(env, second)
+    assert row["state"] == "installed"
+    assert next(c for c in row["checks"] if c["name"] == "install")["detail"].startswith("0 files written")
+    assert {p: (tmp_path / "out" / p).stat().st_mtime_ns for p in installed_files(tmp_path)} == stamps
+    assert [c for c in row["changes"] if "file" in c] == []
+
+
+def test_without_proof_a_run_does_not_install_unless_told_to(env, tmp_path):
+    run_id = ask(env)
+    assert tune(["--once", "--no-docker"], tmp_path) == 1
+    row = run_row(env, run_id)
+    assert row["state"] == "failed" and "could not run" in row["error"] and installed_files(tmp_path) == []
+
+
+def test_a_lesson_that_would_hide_its_own_neighbor_fails_and_writes_nothing(env, tmp_path):
+    shell = {"container.name": "web-app", "proc.name": "sh", "proc.pname": "runc"}
+    add_falco_lesson(env, "hide-the-shell", {"rule": "Run shell untrusted", "container": "web-app"}, shell,
+                     {"container.name": "web-app", "proc.name": "bash", "proc.pname": "sshd"})
+    run_id = ask(env)
+    assert tune(["--once", "--no-docker", "--allow-unproven"], tmp_path) == 1
+    row = run_row(env, run_id)
+    assert row["state"] == "failed" and installed_files(tmp_path) == []
+    bad = next(c for c in row["checks"] if c["name"] == "falco.samples")
+    assert bad["ok"] is False and "hide-the-shell" in bad["detail"] and "would hide it" in bad["detail"]
+    assert "nothing installed" in row["error"]
+
+
+def test_a_floor_breaking_lesson_is_refused_and_writes_nothing(env, tmp_path):
+    env["admin"].execute("INSERT INTO aegis.crowdsec_tuning (slug, title, kind, match, action, reason, origin, created_by) "
+                         "VALUES ('by-address', 'Trust one address', 'trust', '{\"path\": \"/x\", \"source_ip\": \"192.0.2.1\"}', "
+                         "'{\"do\": \"trust\"}', 'test', 'console', 'tester')")
+    run_id = ask(env)
+    assert tune(["--once", "--no-docker", "--allow-unproven"], tmp_path) == 1
+    row = run_row(env, run_id)
+    assert row["state"] == "refused" and installed_files(tmp_path) == []
+    assert "Nothing is quieted by address" in row["error"]
+    # a refused run proves nothing and runs no proof
+    assert not any(c["name"].startswith(("wazuh.", "falco.")) for c in row["checks"])
+
+
+def test_a_floor_switched_off_in_the_database_is_refused(env, tmp_path):
+    env["admin"].execute("UPDATE aegis.wazuh_tuning SET enabled = false WHERE slug = 'floor-ssh-burst-from-inside-the-network'")
+    run_id = ask(env)
+    tune(["--once", "--no-docker", "--allow-unproven"], tmp_path)
+    row = run_row(env, run_id)
+    assert row["state"] == "refused" and "cannot be switched off" in row["error"] and installed_files(tmp_path) == []
+
+
+def test_a_preview_renders_and_proves_but_installs_nothing(env, tmp_path):
+    run_id = ask(env, preview=True)
+    assert tune(["--once", "--no-docker", "--allow-unproven"], tmp_path) == 0
+    row = run_row(env, run_id)
+    assert row["state"] == "installed" and row["preview"] is True and row["files"]
+    assert installed_files(tmp_path) == []
+    assert next(c for c in row["checks"] if c["name"] == "install")["detail"].startswith("preview")
+
+
+def test_the_oldest_asked_run_goes_first_and_nothing_asked_is_a_quiet_exit(env, tmp_path):
+    assert tune(["--once", "--no-docker", "--allow-unproven"], tmp_path) == 0
+    first, second = ask(env), ask(env)
+    tune(["--once", "--no-docker", "--allow-unproven"], tmp_path)
+    assert run_row(env, first)["state"] == "installed" and run_row(env, second)["state"] == "asked"
+
+
+def test_the_script_can_only_write_its_own_run_rows(env):
+    with as_role(env, "svc_tune") as tuner:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            tuner.execute("UPDATE aegis.wazuh_tuning SET enabled = false")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            tuner.execute("INSERT INTO aegis.tuning_run (asked_by) VALUES ('x')")
+
+
+def test_render_only_writes_the_files_and_from_sql_prints_the_checks(env, tmp_path, capsys):
+    assert aegis_tune.main(["--render-only", str(tmp_path / "r")]) == 0
+    assert (tmp_path / "r/falco/aegis_overrides.yaml").is_file()
+    capsys.readouterr()
+    assert aegis_tune.main(["--from-sql", "--no-docker", "--allow-unproven"]) == 0
+    printed = capsys.readouterr().out
+    report = json.loads(printed)
+    assert report["state"] == "installed" and any(c["name"] == "falco.samples" for c in report["checks"])
+    assert env["admin"].execute("SELECT count(*) FROM aegis.tuning_run").fetchone()[0] == 0
