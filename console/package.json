@@ -10,7 +10,7 @@
   },
   "scripts": {
     "start": "node src/server.js",
-    "test": "node --test test/unit/",
+    "test": "node --test \"test/unit/*.test.*\"",
     "test:browser": "node --test --test-timeout=240000 test/browser/",
     "screens": "node test/browser/screens.mjs"
   },
