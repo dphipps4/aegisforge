@@ -1,0 +1,16 @@
+[Unit]
+Description=AegisForge weekly Slack summary (the last seven days by detector and category)
+After=network-online.target
+OnFailure=aegisforge-unit-failed@%n.service
+
+[Service]
+Type=oneshot
+User=aegis-intake
+Group=aegis-intake
+ExecStart=/usr/bin/python3 /opt/aegisforge/intake/weekly_summary.py
+ExecStartPost=/opt/aegisforge/intake/heartbeat.sh ok %n
+StateDirectory=aegisforge
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/aegisforge
+PrivateTmp=true

@@ -1,0 +1,19 @@
+# Weekly test of every alert channel: one marked TEST message each, at quiet priority. A failure fails this
+# job's heartbeat at once; a run that never happens leaves the heartbeat late, which opens an incident.
+[Unit]
+Description=AegisForge weekly channel test (a quiet TEST message down every channel)
+After=network-online.target aegisforge-intake.service
+OnFailure=aegisforge-unit-failed@%n.service
+
+[Service]
+Type=oneshot
+User=aegis-intake
+Group=aegis-intake
+ExecStart=/usr/bin/python3 /opt/aegisforge/intake/page_test.py
+# Runs only when ExecStart succeeded: the "it ran" ping. Never fails the unit.
+ExecStartPost=/opt/aegisforge/intake/heartbeat.sh ok %n
+StateDirectory=aegisforge
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/aegisforge
+PrivateTmp=true

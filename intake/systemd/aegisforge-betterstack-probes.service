@@ -1,0 +1,16 @@
+# Daily: fetch Better Stack's published probe addresses into the managed address list CrowdSec trusts, so an
+# uptime check is never banned as an attacker. Rewrites the file only when the list changed.
+[Unit]
+Description=AegisForge Better Stack probe address list
+After=network-online.target
+OnFailure=aegisforge-unit-failed@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/aegisforge/intake/betterstack_probe_addresses.py /var/lib/aegisforge/address-lists
+ExecStartPost=/opt/aegisforge/intake/heartbeat.sh ok %n
+StateDirectory=aegisforge
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/aegisforge
+PrivateTmp=true

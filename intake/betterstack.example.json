@@ -1,0 +1,24 @@
+{
+  "defaults": {"check_frequency": 300, "request_timeout": 15, "confirmation_period": 300},
+  "monitors": [
+    {"name": "Web app", "url": "https://example.com/"},
+    {"name": "Liveness", "url": "https://example.com/health/", "headers": {"X-Health-Key": "@file:/run/aegisforge/channels/health-key"}},
+    {"name": "Sign-in rejects a wrong password", "url": "https://example.com/api/login/", "method": "post",
+     "expect": [400], "body": "{\"email\": \"probe@example.invalid\", \"password\": \"not-the-password\"}"}
+  ],
+  "retired_urls": [],
+  "heartbeats": [
+    {"unit": "aegisforge-channel-test.service", "name": "Weekly channel test", "period": 604800, "grace": 21600},
+    {"unit": "aegisforge-betterstack-probes.service", "name": "Daily probe address list", "period": 86400, "grace": 7200},
+    {"unit": "aegisforge-backup.service", "name": "Nightly backup", "period": 86400, "grace": 7200, "call": true, "sms": true, "push": true}
+  ],
+  "status_page": {
+    "domain": "status.example.com",
+    "settings": {"company_name": "Example", "company_url": "https://example.com", "theme": "light", "layout": "vertical", "history": 90},
+    "sections": [
+      {"name": "Website", "resources": [
+        {"url": "https://example.com/", "public_name": "Website", "explanation": "The public web site."}
+      ]}
+    ]
+  }
+}

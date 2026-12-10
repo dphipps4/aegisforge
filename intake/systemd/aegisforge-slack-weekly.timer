@@ -1,0 +1,9 @@
+[Unit]
+Description=Weekly Slack summary (Friday 17:00 Pacific, as the author works)
+
+[Timer]
+OnCalendar=Fri *-*-* 17:00:00 America/Los_Angeles
+Persistent=true
+
+[Install]
+WantedBy=timers.target

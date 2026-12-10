@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily Better Stack probe address list
+
+[Timer]
+OnCalendar=*-*-* 04:20:00 UTC
+RandomizedDelaySec=600
+Persistent=true
+
+[Install]
+WantedBy=timers.target
