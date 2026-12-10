@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AegisForge: attacks contained in seconds, recovery proven every month</title>
+<meta name="description" content="Open-source intrusion detection, automatic response and disaster recovery for companies that run servers and have no security team.">
+<link rel="icon" type="image/svg+xml" href="logo.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+
+<header class="top">
+  <a class="brand" href="#top"><img src="logo.svg" alt="" width="26" height="30"><span>AegisForge</span></a>
+  <nav aria-label="Sections">
+    <a href="#demo">How it works</a>
+    <a href="#ladder">The ladder</a>
+    <a href="#quiet">Quiet by design</a>
+    <a href="#install">Install</a>
+    <a href="#roadmap">Roadmap</a>
+  </nav>
+  <a class="btn small ghost" href="https://github.com/dphipps4/aegisforge">GitHub</a>
+</header>
+
+<main id="top">
+
+<!-- ─────────────────────────────── hero ─────────────────────────────── -->
+<section class="hero">
+  <div class="scene" id="scene" aria-hidden="true"></div>
+  <div class="hero-copy">
+    <p class="eyebrow">Open-source intrusion response</p>
+    <h1>Attacks contained in seconds.<br>Recovery proven every month.</h1>
+    <p class="lede">Detection, automatic response and disaster recovery for companies that run servers and have no security team. Three proven engines, one calm console, and nothing to tune by hand.</p>
+    <p class="cta">
+      <a class="btn" href="#install">Install it</a>
+      <a class="btn ghost" href="#demo">Watch it work</a>
+    </p>
+    <p class="fine">Free and open. Runs on your own servers. Version 1 is for Hetzner.</p>
+  </div>
+</section>
+
+<!-- ─────────────────────────────── the instant demo ─────────────────────────────── -->
+<section class="demo-wrap" id="demo">
+  <div class="tabs" role="tablist" aria-label="What AegisForge does">
+    <button role="tab" data-scene="detect" aria-selected="true">Detect</button>
+    <button role="tab" data-scene="tune">Tune</button>
+    <button role="tab" data-scene="contain">Contain</button>
+    <button role="tab" data-scene="recover">Recover</button>
+    <button role="tab" data-scene="setup">Set up</button>
+  </div>
+
+  <div class="window" id="window">
+    <div class="wbar">
+      <span class="wlogo"><img src="logo.svg" alt="" width="16" height="19">AegisForge</span>
+      <span class="wnav"><i data-n="detect">Alerts</i><i data-n="tune">Tuning</i><i data-n="contain">Ladder</i><i data-n="recover">Recovery</i></span>
+      <span class="wex">Example data</span>
+    </div>
+
+    <!-- Detect -->
+    <div class="stage" data-scene="detect">
+      <div class="side">
+        <h3>It watches three places at once.</h3>
+        <p>At the door, inside the servers, and in your files and sign-ins. Thousands of attempts are blocked without telling anyone. You hear about the one that matters.</p>
+      </div>
+      <div class="pane">
+        <p class="big" data-step>All quiet.</p>
+        <p class="sub" data-step><b class="count" data-to="4162">0</b> attacks blocked this month without waking anyone.</p>
+        <div class="row" data-step><span class="pill blue">blocked</span><div><b>An address tried 60 passwords on the sign-in page</b><span>At the door · banned for 4 hours</span></div></div>
+        <div class="row" data-step><span class="pill blue">blocked</span><div><b>A scanner asked for 212 pages that do not exist</b><span>At the door · banned for a week, third visit</span></div></div>
+        <div class="row" data-step><span class="pill grey">recorded</span><div><b>A deploy rewrote 14 files with the same content</b><span>Files and sign-ins · normal, nobody told</span></div></div>
+        <div class="row hot" data-step><span class="pill red">told you</span><div><b>A shell was opened inside the web container</b><span>Inside the servers · someone at a keyboard, not a script</span></div></div>
+      </div>
+    </div>
+
+    <!-- Tune -->
+    <div class="stage" data-scene="tune" hidden>
+      <div class="side">
+        <h3>Tuning is one button.</h3>
+        <p>Security tools are noisy because nobody has time to write their rules. Here a lesson is a sentence. AegisForge writes the rule, proves it on a real example, and proves the attack beside it still alarms.</p>
+      </div>
+      <div class="pane">
+        <div class="row" data-step><span class="pill grey">recorded</span><div><b>The database health check read a protected file</b><span>Inside the servers · 62,424 times this week</span></div><span class="mini" data-press>This is normal</span></div>
+        <div class="dialog" data-step>
+          <h4>Stop alerting on this?</h4>
+          <div class="say"><b>This goes quiet:</b> the database's own health check, run by the database, every ten seconds.</div>
+          <div class="say plain"><b>This still alerts:</b> any other program reading that file, or the same one from a keyboard.</div>
+          <p class="why">Why is it normal? <u>It is how the database reports that it is healthy.</u></p>
+          <span class="mini solid" data-press>Apply</span>
+        </div>
+        <ul class="checks">
+          <li data-step><i></i>Rule written for you</li>
+          <li data-step><i></i>Your example is now quiet</li>
+          <li data-step><i></i>The attack beside it still alarms</li>
+          <li data-step class="done"><i></i>Installed on three servers. Quiet from now on.</li>
+        </ul>
+      </div>
+    </div>
+
+    <!-- Contain -->
+    <div class="stage" data-scene="contain" hidden>
+      <div class="side">
+        <h3>One gets in. It is contained before anyone wakes.</h3>
+        <p>Evidence is saved first. Then the ladder climbs only as far as it must. It never deletes anything, never touches a backup, and lets go by itself unless a person holds it.</p>
+      </div>
+      <div class="pane">
+        <p class="big red" data-step>A key file changed on the data server.</p>
+        <p class="sub" data-step>3:07 AM. Nobody is awake. <b class="clock" data-clock>0.0</b> seconds.</p>
+        <div class="rungs">
+          <div class="rung" data-step><b>Evidence</b><span>saved offsite</span></div>
+          <div class="rung" data-step><b>1 Block</b><span>attack paths cut</span></div>
+          <div class="rung" data-step><b>2 Read-only</b><span>data cannot change</span></div>
+          <div class="rung wait"><b>3 Rotate</b><span>asks you first</span></div>
+          <div class="rung wait"><b>4 Fail over</b><span>asks you first</span></div>
+        </div>
+        <p class="chips" data-step><span>phone push</span><span>Slack</span><span>phone call</span></p>
+        <p class="result" data-step><b>Contained in 3 seconds.</b> Your site is still up. Releases itself in 30 minutes unless you hold it.</p>
+      </div>
+    </div>
+
+    <!-- Recover -->
+    <div class="stage" data-scene="recover" hidden>
+      <div class="side">
+        <h3>Recovery is a number, not a hope.</h3>
+        <p>Every month AegisForge destroys a copy of your data server and rebuilds it somewhere else, with a stopwatch running. No second server sits idle on your bill. If the drill is slow or the data does not match, that is the alarm.</p>
+      </div>
+      <div class="pane">
+        <p class="sub" data-step>Monthly drill, running now</p>
+        <div class="bar" data-step><span>New server in a second location</span><i style="--w:18%"></i></div>
+        <div class="bar" data-step><span>Data restored to the last minute</span><i style="--w:58%"></i></div>
+        <div class="bar" data-step><span>Fresh credentials issued</span><i style="--w:9%"></i></div>
+        <div class="bar" data-step><span>Traffic moved</span><i style="--w:12%"></i></div>
+        <p class="big" data-step>Back in <b class="timer" data-timer>0:00</b></p>
+        <p class="sub" data-step><span class="pill ok">inside 5 minutes</span> every row counted and matched</p>
+      </div>
+    </div>
+
+    <!-- Set up -->
+    <div class="stage" data-scene="setup" hidden>
+      <div class="side">
+        <h3>Three servers. Three commands.</h3>
+        <p>Your own servers gain three small agents. Everything else arrives on one new security server. Sign in with Google; there are no passwords to keep.</p>
+      </div>
+      <div class="pane term">
+        <pre data-step><b>$</b> git clone https://github.com/dphipps4/aegisforge &amp;&amp; cd aegisforge</pre>
+        <pre data-step><b>$</b> ./aegis setup        <em># asks six questions, writes nothing secret to disk</em></pre>
+        <pre data-step><b>$</b> ./aegis up           <em># builds the servers and turns the watch on</em></pre>
+        <pre class="out" data-step>network and firewalls ........ ready
+web · data · security ........ ready
+sign-in with Google .......... ready
+three detectors, tuned ....... ready
+alert channels ............... tested
+<strong>Watching. Open the console to see it.</strong></pre>
+      </div>
+    </div>
+  </div>
+  <p class="replay"><button id="replay" type="button">↻ Play it again</button></p>
+</section>
+
+<!-- ─────────────────────────────── the problem ─────────────────────────────── -->
+<section class="band" id="problem">
+  <p class="eyebrow">The problem</p>
+  <h2>A guard at the door. Nothing inside.</h2>
+  <p class="lede narrow">A web firewall and a content network protect the edge. Once someone is on a server, most small companies cannot see it, and the products that can are built and priced for large ones.</p>
+  <div class="versus">
+    <div class="vs">
+      <h4>Without it</h4>
+      <ol>
+        <li><time>3:07 AM</time>A stolen key opens a shell on a server</li>
+        <li><time>3:09 AM</time>Database passwords are read from a file</li>
+        <li><time>3:20 AM</time>Customer data starts leaving</li>
+        <li class="bad"><time>Weeks later</time>Someone notices an odd bill</li>
+      </ol>
+    </div>
+    <div class="vs with">
+      <h4>With AegisForge</h4>
+      <ol>
+        <li><time>3:07:00</time>A stolen key opens a shell on a server</li>
+        <li><time>3:07:01</time>Evidence saved. Attack paths cut.</li>
+        <li><time>3:07:03</time>Data read-only. Credentials revoked. You are called.</li>
+        <li class="good"><time>3:37 AM</time>Released by itself, or held by you. Nothing was lost.</li>
+      </ol>
+    </div>
+  </div>
+  <p class="fine center">An illustration of the sequence, not a measurement of any one incident.</p>
+</section>
+
+<!-- ─────────────────────────────── how it fits ─────────────────────────────── -->
+<section class="band pale" id="how">
+  <p class="eyebrow">How it fits together</p>
+  <h2>Three proven engines, wired into one response.</h2>
+  <div class="flow">
+    <div class="col">
+      <h5><em>01</em> Watch</h5>
+      <div class="chip"><b>At the door</b><span>CrowdSec bans attackers and shares what it learns</span></div>
+      <div class="chip"><b>Inside the servers</b><span>Falco sees every program that starts</span></div>
+      <div class="chip"><b>Files and sign-ins</b><span>Wazuh notices what changed and who came in</span></div>
+    </div>
+    <div class="arrow" aria-hidden="true"></div>
+    <div class="col">
+      <h5><em>02</em> Decide</h5>
+      <div class="chip core"><b>One place judges</b><span>Your own work stays quiet. What is left is real.</span></div>
+      <div class="chip"><b>Lessons, not rules</b><span>Each is a sentence with its reason and a real example</span></div>
+    </div>
+    <div class="arrow" aria-hidden="true"></div>
+    <div class="col">
+      <h5><em>03</em> Act</h5>
+      <div class="chip"><b>The ladder</b><span>Block, read-only, rotate, fail over</span></div>
+      <div class="chip"><b>Tell you</b><span>Phone push, Slack, a phone call. Each works alone.</span></div>
+      <div class="chip"><b>Prove it</b><span>A timed recovery drill every month</span></div>
+    </div>
+  </div>
+  <p class="center"><a class="link" href="https://github.com/dphipps4/aegisforge/blob/main/docs/README.md">Read how each part works →</a></p>
+</section>
+
+<!-- ─────────────────────────────── the ladder ─────────────────────────────── -->
+<section class="band" id="ladder">
+  <p class="eyebrow">The response</p>
+  <h2>A ladder, climbed only as far as it must.</h2>
+  <div class="ladder">
+    <article><em>1</em><h4>Block</h4><p>Attack paths and remote shells are cut off. Your site and your database keep running.</p><span class="pill ok">automatic</span></article>
+    <article><em>2</em><h4>Read-only</h4><p>Your data cannot be changed or deleted. Customers are still served; saving waits.</p><span class="pill ok">automatic</span></article>
+    <article><em>3</em><h4>Rotate</h4><p>Every credential is replaced at once. Whoever got in, or kept an old password, is out.</p><span class="pill blue">asks first</span></article>
+    <article><em>4</em><h4>Fail over</h4><p>The system is rebuilt in a second location from code and from data already staged there.</p><span class="pill blue">asks first</span></article>
+  </div>
+  <ul class="promises">
+    <li><b>Contain, never destroy.</b> It blocks, locks and saves the evidence. It never deletes and never touches a backup.</li>
+    <li><b>Bounded.</b> A response holds for at most 30 minutes by itself. Longer takes a person.</li>
+    <li><b>No passwords to steal.</b> People and programs sign in with roles through OpenID Connect and Vault. That is what makes rotating everything possible.</li>
+  </ul>
+</section>
+
+<!-- ─────────────────────────────── quiet by design ─────────────────────────────── -->
+<section class="band pale" id="quiet">
+  <p class="eyebrow">Quiet by design</p>
+  <h2>A developer pushing a build wakes nobody.</h2>
+  <p class="lede narrow">Most security tools are abandoned because they cry wolf. AegisForge ships with the lessons from running it in production, and each one is narrow on purpose.</p>
+  <div class="lessons">
+    <div class="lesson"><span class="sw"></span><div><b>Our deploy wiping its old settings file is normal</b><span>Fired 238 times in 15 days before it was quieted</span></div></div>
+    <div class="lesson"><span class="sw"></span><div><b>The database health check is normal</b><span>62,424 times in a week</span></div></div>
+    <div class="lesson"><span class="sw"></span><div><b>A deploy rewriting files with the same content is normal</b><span>1,923 alerts in a month, every one during a deploy</span></div></div>
+    <div class="lesson locked"><span class="sw"></span><div><b>A change to the keys folder always trips the ladder</b><span>A floor. It cannot be switched off or quieted.</span></div></div>
+  </div>
+  <div class="trio">
+    <div><h5>Never by address</h5><p>No lesson trusts a network address. Each names a program, a file and a command, so an attacker cannot hide behind your build system.</p></div>
+    <div><h5>Always with a neighbor</h5><p>Every quiet lesson carries a real example of your work and the attack that looks most like it. Both are replayed before anything is installed.</p></div>
+    <div><h5>Rows, not files</h5><p>Lessons live in tables in your own database. One script turns them into the three engines' files. You never open one.</p></div>
+  </div>
+</section>
+
+<!-- ─────────────────────────────── install ─────────────────────────────── -->
+<section class="band" id="install">
+  <p class="eyebrow">Get started</p>
+  <h2>Run it on your own servers.</h2>
+  <ol class="steps">
+    <li><em>1</em><div><h4>Read what it will do</h4><p>The guide explains every server, every port and every credential before you create anything.</p><a class="link" href="https://github.com/dphipps4/aegisforge/blob/main/docs/quick-start.md">Quick start →</a></div></li>
+    <li><em>2</em><div><h4>Set up sign-in</h4><p>Ten minutes in Google Cloud, every click listed. After that nobody types a password again.</p><a class="link" href="https://github.com/dphipps4/aegisforge/blob/main/docs/google-sign-in.md">Sign-in guide →</a></div></li>
+    <li><em>3</em><div><h4>Bring it up</h4><p>Three commands build the servers, turn on the watch and test every alert channel.</p><a class="link" href="https://github.com/dphipps4/aegisforge">Get the code →</a></div></li>
+  </ol>
+  <p class="already">Already have a product on Postgres? <a class="link" href="https://github.com/dphipps4/aegisforge/blob/main/docs/add-to-your-product.md">Add AegisForge beside it →</a></p>
+</section>
+
+<!-- ─────────────────────────────── roadmap ─────────────────────────────── -->
+<section class="band pale" id="roadmap">
+  <p class="eyebrow">Roadmap</p>
+  <h2>One product, one cloud at a time.</h2>
+  <div class="road">
+    <article class="now"><span class="pill ok">building now</span><h4>Version 1</h4><p><b>Hetzner.</b> Three servers, the full ladder, the console, the monthly drill.</p></article>
+    <article><span class="pill grey">next</span><h4>Version 2</h4><p><b>Amazon Web Services.</b> The same product on virtual servers, with Amazon's key service holding the keys.</p></article>
+    <article><span class="pill grey">then</span><h4>Version 3</h4><p><b>Kubernetes on Amazon.</b> Managed clusters, with detection inside every node.</p></article>
+    <article><span class="pill grey">later</span><h4>Version 4</h4><p><b>A second Kubernetes home.</b> Chosen by what the people using it ask for.</p></article>
+  </div>
+  <p class="center"><a class="link" href="https://github.com/dphipps4/aegisforge/blob/main/docs/roadmap.md">The full roadmap →</a> &nbsp; <a class="link" href="https://github.com/dphipps4/aegisforge/issues">Tell us what you need →</a></p>
+</section>
+
+<!-- ─────────────────────────────── questions ─────────────────────────────── -->
+<section class="band" id="questions">
+  <p class="eyebrow">Questions</p>
+  <h2>What people ask.</h2>
+  <div class="faq">
+    <details open><summary>Is it really free?</summary><p>Yes. The code is open and you run it on your own servers. Your costs are the servers themselves. A hosted and supported offering is planned for companies that would rather not run it.</p></details>
+    <details><summary>Do I need a security team?</summary><p>No. That is who it is for. If you can deploy your own product, you can run this, and the console is written for someone who has never opened a rules file.</p></details>
+    <details><summary>Will it take my site down by mistake?</summary><p>The automatic rungs never do. Block cuts attack paths while your site and database keep running, and Read-only keeps serving customers while saving waits. Both release themselves within 30 minutes. The rungs that restart or move things ask a person first.</p></details>
+    <details><summary>What if it is wrong about an alert?</summary><p>Press "This is normal" and give the reason. It is proved against the attack that looks most like it before anything changes, so quieting your own work cannot quiet an attacker.</p></details>
+    <details><summary>Which engines does it use? Did you write them?</summary><p>Wazuh, Falco and CrowdSec. We wrote none of them. They are mature and widely used; what was missing was the wiring, the tuning and a response. That part is AegisForge.</p></details>
+    <details><summary>Can I add it to a product I already run?</summary><p>Yes. Your servers gain three agents and your Postgres gains a few roles. Everything else arrives on one new server. There is a guide for exactly this.</p></details>
+    <details><summary>How do I report a bug or a flaw?</summary><p>Bugs go in GitHub Issues. Security flaws go through GitHub's private reporting, never a public issue.</p></details>
+  </div>
+</section>
+
+<!-- ─────────────────────────────── contact ─────────────────────────────── -->
+<section class="band last" id="contact">
+  <div class="scene small" id="scene2" aria-hidden="true"></div>
+  <div class="closing">
+    <h2>Sleep through the night.</h2>
+    <p class="lede">Install it yourself, or ask us about running it for you.</p>
+    <p class="cta"><a class="btn" href="https://github.com/dphipps4/aegisforge">Get it on GitHub</a></p>
+    <form id="contact-form" novalidate>
+      <h3>Ask us about it</h3>
+      <label for="name">Your name</label>
+      <input id="name" name="name" type="text" maxlength="200" autocomplete="name">
+      <label for="email">Your email</label>
+      <input id="email" name="email" type="email" required autocomplete="email">
+      <label for="message">Message</label>
+      <textarea id="message" name="message" rows="4" maxlength="10000" required></textarea>
+      <button class="btn" type="submit">Send</button>
+      <p id="status" role="status" aria-live="polite"></p>
+    </form>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <span class="brand"><img src="logo.svg" alt="" width="20" height="23"><span>AegisForge</span></span>
+  <a href="https://github.com/dphipps4/aegisforge">GitHub</a>
+  <a href="https://github.com/dphipps4/aegisforge/blob/main/docs/README.md">Documents</a>
+  <a href="https://github.com/dphipps4/aegisforge/issues">Issues</a>
+  <a href="https://github.com/dphipps4/aegisforge/blob/main/SECURITY.md">Report a flaw</a>
+</footer>
+
+<script src="scene.js"></script>
+<script src="site.js"></script>
+</body>
+</html>
