@@ -17,7 +17,7 @@
   function countUp(node, to, ms, format) {
     var start = performance.now();
     (function frame(now) {
-      var t = Math.min(1, (now - start) / ms), eased = 1 - Math.pow(1 - t, 3);
+      var t = Math.max(0, Math.min(1, (now - start) / ms)), eased = 1 - Math.pow(1 - t, 3);
       node.textContent = format(to * eased);
       if (t < 1 && node.isConnected) requestAnimationFrame(frame);
     })(start);
@@ -41,6 +41,7 @@
     });
     navs.forEach(function (n) { n.classList.toggle("on", n.dataset.n === name); });
     steps.forEach(function (s) { s.classList.remove("in"); });
+    [].slice.call(stage.querySelectorAll("i[data-w]")).forEach(function (b) { b.style.width = "0"; });
     [].slice.call(stage.querySelectorAll(".pressed")).forEach(function (p) { p.classList.remove("pressed"); });
 
     steps.forEach(function (step, i) {
@@ -52,6 +53,8 @@
         if (count) countUp(count, +count.dataset.to, 1400, whole);
         var c = step.querySelector("[data-clock]");
         if (c) countUp(c, 3.0, STEP * 5, tenths);
+        var bar = step.querySelector("i[data-w]");
+        if (bar) bar.style.width = bar.dataset.w + "%";
         var t = step.querySelector("[data-timer]");
         if (t) countUp(t, 252, 1500, clock);
       }, still ? 0 : (i + 1) * STEP);

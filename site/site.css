@@ -1,3 +1,5 @@
+@font-face{font-family:"Geist";src:url("/fonts/Geist-Variable.woff2") format("woff2");font-weight:100 900;font-display:swap}
+@font-face{font-family:"Geist Mono";src:url("/fonts/GeistMono-Variable.woff2") format("woff2");font-weight:100 900;font-display:swap}
 :root{
   --navy:#0f2a4a; --blue:#0a60ff; --deep:#0b3f9e; --pale:#eef4fd; --wash:#f6f9fd; --line:#d0dbea;
   --grey:#5b6878; --red:#c62828; --ok:#0b6b3a;
@@ -99,7 +101,7 @@ h2{font-size:clamp(28px,4vw,46px);line-height:1.1;letter-spacing:-.035em;text-al
 .bar{display:flex;align-items:center;gap:14px;margin:9px 0;font-size:15px}
 .bar span{flex:0 0 250px;color:var(--navy)}
 .bar i{display:block;height:10px;border-radius:999px;background:var(--blue);width:0;transition:width 1s cubic-bezier(.2,.7,.2,1)}
-.bar.in i{width:var(--w)}
+.bar i{width:0}
 .pane .big b{color:var(--blue)}
 .term{background:#fbfcfe}
 .term pre{font:400 14px/1.7 var(--mono);margin:0 0 6px;white-space:pre-wrap;color:var(--navy)}
