@@ -8,15 +8,31 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0}
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
-      - run: pip install pytest
+      - name: Install what the tests need
+        run: |
+          pip install pytest
+          # Each part lists its own needs beside its code.
+          for file in */requirements.txt; do
+            [ -f "$file" ] && pip install -r "$file"
+          done
       - name: Cleanliness check
         env:
           AEGIS_SCRUB_TERMS: ${{ secrets.AEGIS_SCRUB_TERMS }}
         run: python3 tools/scrub_check.py
       - name: Unit tests
         run: python -m pytest -q
+      - uses: actions/setup-node@v4
+        if: hashFiles('console/package.json') != ''
+        with: {node-version: "22"}
+      - name: Console unit tests
+        if: hashFiles('console/package.json') != ''
+        working-directory: console
+        run: |
+          npm ci
+          npm test
