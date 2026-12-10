@@ -1,0 +1,13 @@
+[Unit]
+# Pulled in by OnFailure=aegisforge-unit-failed@%n.service on any aegisforge unit. %i is the unit that failed.
+# Two steps, because each covers the other's blind spot:
+#   - unit-failed-alarm.sh: syslog daemon.crit with the failed unit's last journal lines (Wazuh reads syslog).
+#   - heartbeat.sh fail: Better Stack's heartbeat for the unit goes down at once and mails from outside,
+#     which still works when this server does not.
+Description=Alarm that %i failed
+Documentation=file:///opt/aegisforge/intake/README.md
+
+[Service]
+Type=oneshot
+ExecStart=/opt/aegisforge/intake/unit-failed-alarm.sh %i
+ExecStart=/opt/aegisforge/intake/heartbeat.sh fail %i

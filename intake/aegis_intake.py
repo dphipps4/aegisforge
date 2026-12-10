@@ -1,0 +1,271 @@
+#!/usr/bin/env python3
+"""AegisForge alert intake: one small HTTP service that receives from the three detectors, records each
+event, and tells people through the switched-on channels.
+
+    POST /v1/wazuh      the alert JSON that Wazuh's integration sends (see wazuh_integration.py)
+    POST /v1/falco      falcosidekick's webhook JSON
+    POST /v1/crowdsec   CrowdSec's notification JSON: one alert, a list of alerts, or a list of decisions
+    POST /v1/ladder     a response-ladder event: trip, hold, release, auto_release, drill, rotate, failover,
+                        release_timer_failed
+    GET  /healthz       answers {"ok": true}; no token needed, tells nothing
+
+Every POST carries the shared token, as `Authorization: Bearer <token>` or `X-Aegis-Token: <token>`. The
+token is read from a file in /run/aegisforge on every request.
+
+Telling a person never waits for the database. The channel settings are cached in memory and on disk. An
+event the database cannot take is appended to a spool folder and written, in order and once, when the
+database returns.
+"""
+from __future__ import annotations
+
+import hmac
+import json
+import logging
+import os
+import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor, wait
+from dataclasses import dataclass, replace
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from aegis_db import ChannelStore, Database, DatabaseDown, DatabaseRejected, Spool  # noqa: E402
+from aegis_normalize import (BadEvent, alert_message, from_crowdsec, from_falco, from_wazuh,  # noqa: E402
+                             ladder_message)
+from aegis_scrub import evidence, scrub  # noqa: E402
+from channels import build_channels  # noqa: E402
+from channels.base import Message  # noqa: E402
+
+MAX_BODY = 1_000_000
+log = logging.getLogger("aegis.intake")
+
+
+@dataclass
+class Config:
+    token_file: Path = Path("/run/aegisforge/intake-token")
+    secret_dir: Path = Path("/run/aegisforge/channels")
+    dsn_file: Path = Path("/run/aegisforge/intake-db")
+    roles_file: Path = Path("/etc/aegisforge/server-roles.json")
+    state_dir: Path = Path("/var/lib/aegisforge/intake-state")
+    spool_dir: Path = Path("/var/lib/aegisforge/intake-spool")
+    cache_path: Path = Path("/var/lib/aegisforge/intake-channels.json")
+    bind: str = "127.0.0.1"
+    port: int = 8480
+    deadline: float = 20.0          # seconds to wait for all channels of one event
+    replay_interval: float = 15.0   # seconds between tries to write the spool
+
+    @classmethod
+    def from_env(cls) -> "Config":
+        """Paths and the listen address only; no secret ever comes from the environment."""
+        cfg = cls()
+        for name in ("token_file", "secret_dir", "dsn_file", "roles_file", "state_dir", "spool_dir", "cache_path"):
+            value = os.environ.get(f"AEGIS_INTAKE_{name.upper()}")
+            if value:
+                setattr(cfg, name, Path(value))
+        cfg.bind = os.environ.get("AEGIS_INTAKE_BIND", cfg.bind)
+        cfg.port = int(os.environ.get("AEGIS_INTAKE_PORT", cfg.port))
+        return cfg
+
+
+class Intake:
+    def __init__(self, config: Config, db, channels: dict, store: ChannelStore, spool: Spool):
+        self.config, self.db, self.channels, self.store, self.spool = config, db, channels, store, spool
+        try:
+            self.roles = json.loads(config.roles_file.read_text())
+        except (OSError, ValueError):
+            self.roles = {}
+
+    # -- secrets and logging -------------------------------------------------------------------
+    def secret_values(self) -> list[str]:
+        values = [self.token()]
+        for channel in self.channels.values():
+            values += channel.secret_values()
+        return values
+
+    def say(self, text: str) -> None:
+        """The only way anything is logged: scrubbed of every secret first."""
+        log.info(scrub(text, self.secret_values()))
+
+    def token(self) -> str:
+        """The shared token, read raw from its file each time (it may contain =, so not the key=value reader)."""
+        try:
+            path = self.config.token_file
+            return "" if path.is_symlink() or not path.is_file() else path.read_text().strip()
+        except OSError:
+            return ""
+
+    # -- telling people --------------------------------------------------------------------------
+    def _send_one(self, name: str, msg: Message, settings: dict) -> dict:
+        channel = self.channels[name]
+        try:
+            if not channel.configured():
+                return {"status": "off", "detail": f"{name}: no secret file, so it is off"}
+            delivered, detail = channel.send(msg, settings)
+            return {"status": "sent" if delivered else "skipped", "detail": scrub(detail, self.secret_values())}
+        except Exception as exc:  # noqa: BLE001 - one channel failing must never stop another
+            return {"status": "failed", "detail": scrub(f"{name}: {type(exc).__name__}: {exc}", self.secret_values())[:200]}
+
+    def dispatch(self, msg: Message, ladder: bool = False) -> dict[str, dict]:
+        """Send to every enabled channel the message qualifies for, each in its own thread and its own try."""
+        # One scrub for the whole message, with every secret this service knows, before any channel sees it.
+        known = self.secret_values()
+        msg = replace(msg, title=scrub(msg.title, known), body=scrub(msg.body, known),
+                      rule_id=scrub(msg.rule_id, known), server=scrub(msg.server, known),
+                      evidence=evidence(msg.evidence, known))
+        wanted = []
+        for row in self.store.get():
+            name = row.get("name")
+            if name not in self.channels or not row.get("enabled"):
+                continue
+            if row.get("ladder_only") and not ladder:
+                continue
+            if not ladder and msg.level < int(row.get("min_level", 10)):
+                continue
+            wanted.append((name, row.get("settings") or {}))
+        results: dict[str, dict] = {}
+        if not wanted:
+            return results
+        pool = ThreadPoolExecutor(max_workers=len(wanted))
+        futures = {pool.submit(self._send_one, name, msg, settings): name for name, settings in wanted}
+        done, late = wait(futures, timeout=self.config.deadline)
+        for future in done:
+            results[futures[future]] = future.result()
+        for future in late:
+            results[futures[future]] = {"status": "failed", "detail": f"{futures[future]}: timed out"}
+        pool.shutdown(wait=False)
+        for name, result in sorted(results.items()):
+            self.say(f"channel {name}: {result['status']} ({result['detail']})")
+        return results
+
+    # -- one event ---------------------------------------------------------------------------------
+    def persist(self, alert) -> str:
+        row = alert.row()
+        try:
+            if self.spool.pending():
+                self.spool.append(row)  # keep order: the spool drains first
+                return "spooled"
+            self.db.insert_alert(row)
+            return "written"
+        except DatabaseRejected as exc:
+            self.say(f"the database refused alert {alert.id}: {exc}")
+            self.spool.reject_row(row)
+            return "rejected"
+        except Exception as exc:  # noqa: BLE001 - DatabaseDown and anything unforeseen: keep the event
+            self.say(f"the database is not taking alerts ({type(exc).__name__}); spooled {alert.id}")
+            self.spool.append(row)
+            return "spooled"
+
+    def handle(self, detector: str, payload) -> dict:
+        parse = {"wazuh": from_wazuh, "falco": from_falco, "crowdsec": from_crowdsec}[detector]
+        out, last = [], {}
+        for alert in parse(payload, self.roles):
+            results = self.dispatch(alert_message(alert))
+            alert.told_channels = sorted(n for n, r in results.items() if r["status"] == "sent")
+            if alert.state != "blocked":
+                alert.state = "told" if alert.told_channels else "recorded"
+            stored = self.persist(alert)
+            out.append({"id": alert.id, "state": alert.state, "told": alert.told_channels, "stored": stored})
+            last = results
+        return {"alerts": out, "channels": last}
+
+    def handle_ladder(self, payload) -> dict:
+        msg = ladder_message(payload)
+        return {"event": msg.event, "channels": self.dispatch(msg, ladder=True)}
+
+    def replay(self) -> int:
+        """Write the spool to the database now. Called by the background loop."""
+        written = self.spool.replay(self.db)
+        if written:
+            self.say(f"wrote {written} spooled alert(s) to the database")
+        return written
+
+
+def make_handler(intake: Intake):
+    routes = {"/v1/wazuh": "wazuh", "/v1/falco": "falco", "/v1/crowdsec": "crowdsec"}
+
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "aegis-intake"
+
+        def log_message(self, fmt, *args):  # the default access log is replaced by intake.say
+            pass
+
+        def _reply(self, code: int, body: dict) -> None:
+            data = json.dumps(body).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _authorized(self) -> bool:
+            expected = intake.token()
+            header = self.headers.get("Authorization", "")
+            given = header[7:] if header.lower().startswith("bearer ") else self.headers.get("X-Aegis-Token", "")
+            return bool(expected) and hmac.compare_digest(given.encode(), expected.encode())
+
+        def do_GET(self):  # noqa: N802
+            self._reply(200, {"ok": True}) if self.path == "/healthz" else self._reply(404, {"error": "not found"})
+
+        def do_POST(self):  # noqa: N802
+            path = self.path.split("?")[0]
+            if path not in routes and path != "/v1/ladder":
+                return self._reply(404, {"error": "not found"})
+            if not intake.token():
+                return self._reply(503, {"error": "no intake token is installed, so nothing is accepted"})
+            if not self._authorized():
+                return self._reply(401, {"error": "bad token"})
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 < length <= MAX_BODY:
+                    return self._reply(400, {"error": "body missing or over 1 MB"})
+                payload = json.loads(self.rfile.read(length))
+                result = intake.handle_ladder(payload) if path == "/v1/ladder" else intake.handle(routes[path], payload)
+            except (ValueError, BadEvent) as exc:
+                return self._reply(400, {"error": scrub(str(exc))[:200]})
+            except Exception as exc:  # noqa: BLE001
+                intake.say(f"unexpected error on {path}: {type(exc).__name__}")
+                return self._reply(500, {"error": "intake failed"})
+            self._reply(200, result)
+
+    return Handler
+
+
+def build_runtime(config: Config, db=None, **channel_overrides) -> Intake:
+    """Everything wired from a Config. Page test and the weekly summary use this too."""
+    db = db or Database(config.dsn_file)
+    channels = build_channels(config.secret_dir, config.state_dir, **channel_overrides)
+    return Intake(config, db, channels, ChannelStore(db, config.cache_path), Spool(config.spool_dir))
+
+
+def replay_loop(intake: Intake, stop: threading.Event) -> None:
+    while not stop.wait(intake.config.replay_interval):
+        try:
+            if intake.spool.pending():
+                intake.replay()
+        except Exception as exc:  # noqa: BLE001
+            intake.say(f"spool replay failed: {type(exc).__name__}")
+
+
+def main() -> int:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s aegis-intake %(message)s", stream=sys.stderr)
+    intake = build_runtime(Config.from_env())
+    intake.store.refresh()
+    stop = threading.Event()
+    threading.Thread(target=replay_loop, args=(intake, stop), daemon=True).start()
+    server = ThreadingHTTPServer((intake.config.bind, intake.config.port), make_handler(intake))
+    server.daemon_threads = True
+    intake.say(f"listening on {intake.config.bind}:{intake.config.port}")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        stop.set()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
