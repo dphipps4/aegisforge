@@ -23,8 +23,9 @@ Thank you for helping. A few rules keep the project safe to run on real servers.
 
 ## Contributor agreement
 
-Before a first contribution is merged you will be asked to sign a contributor agreement. It lets
-the project be offered under more than one license. The text is linked from your first pull request.
+AegisForge is offered under the AGPL and under a commercial license. That is only possible if
+the project may license every line, so a first contribution needs your agreement to [CLA.md](CLA.md).
+You keep your copyright. To agree, put the sentence at the bottom of that page in your pull request.
 
 ## Running the tests
 
