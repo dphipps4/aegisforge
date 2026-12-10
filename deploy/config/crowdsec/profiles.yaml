@@ -1,0 +1,30 @@
+# CrowdSec remediation profiles on the engine. Identical to the shipped default except for the
+# notification lines. Kept here and MOUNTED because the shipped file lives inside the image, so an
+# edit made in the container is lost on the next pull.
+#
+# A ban is work already done: the address is blocked by the bouncers. So bans go to intake, which
+# records each as a low-level alert and tells nobody, and a person is told only by the ladder or by
+# a Wazuh rule that looks at the surge.
+name: default_ip_remediation
+filters:
+ - Alert.Remediation == true && Alert.GetScope() == "Ip"
+decisions:
+ - type: ban
+   duration: 4h
+# ESCALATION: 4 hours for a first offense, 24 for a second, a week after that. GetDecisionsCount
+# counts this address's decisions still in the database, so a scanner that comes back inside a week
+# gets longer each time. `duration` above is the fallback.
+duration_expr: "GetDecisionsCount(Alert.GetValue()) >= 2 ? '168h' : (GetDecisionsCount(Alert.GetValue()) == 1 ? '24h' : '4h')"
+notifications:
+ - aegis_intake
+on_success: break
+---
+name: default_range_remediation
+filters:
+ - Alert.Remediation == true && Alert.GetScope() == "Range"
+decisions:
+ - type: ban
+   duration: 4h
+notifications:
+ - aegis_intake
+on_success: break

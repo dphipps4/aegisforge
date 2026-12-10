@@ -1,0 +1,85 @@
+# The release workflow. THE MAINTAINER MOVES THIS FILE to .github/workflows/release.yml: it is kept
+# here only because the branch that wrote it does not touch .github.
+#
+# What it does, on a pushed version tag (v1.2.3):
+#   1. builds each image (intake, tune, demo, console, postgres) and pushes it to GitHub's container
+#      registry, named by DIGEST;
+#   2. SIGNS each image with this workflow's own OpenID Connect identity (keyless: no signing key
+#      exists anywhere to be stolen);
+#   3. writes aegisforge-release.json, listing the wanted digests, signs it too, and attaches both
+#      to the GitHub release.
+# Each server's puller (deploy/install/puller.sh) reads that release, checks every signature names
+# exactly this file's identity, and only then starts the image.
+#
+# THE BUILD HOLDS NO SECRET AND CONNECTS TO NO SERVER. There is no deploy key and no stored network
+# credential to steal. The only authority it has is the short-lived token GitHub issues to this run:
+# to write packages, to create the release, and to ask for a signing certificate.
+#
+# THE IDENTITY IS THE FILE'S PATH. The puller trusts a signature only if its certificate names
+# https://github.com/<owner>/<repo>/.github/workflows/release.yml on the default branch or a v-tag,
+# so do not rename this file without changing the puller's identity at the same time.
+name: release
+
+on:
+  push:
+    tags: ["v[0-9]*"]
+
+permissions:
+  contents: write      # create the release and attach the files
+  packages: write      # push images
+  id-token: write      # ask GitHub for the OpenID Connect token that keyless signing uses
+
+env:
+  REGISTRY: ghcr.io
+  # Lowercase owner/repo, as the registry requires.
+  IMAGE_BASE: ghcr.io/${{ github.repository }}
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      # Pin each action to a full commit SHA before the first release (a tag can be moved).
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: sigstore/cosign-installer@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build, push and sign every image
+        id: build
+        shell: bash
+        run: |
+          set -euo pipefail
+          images='{}'
+          build_one() {  # name, context, dockerfile
+            local name=$1 context=$2 dockerfile=$3
+            local ref="${IMAGE_BASE,,}/$name"
+            docker buildx build --push --provenance=false \
+              --tag "$ref:${GITHUB_REF_NAME}" --file "$dockerfile" \
+              --metadata-file "/tmp/$name.json" "$context"
+            local digest
+            digest=$(jq -r '."containerimage.digest"' "/tmp/$name.json")
+            # Sign by digest, never by tag.
+            cosign sign --yes "$ref@$digest"
+            images=$(jq -c --arg n "$name" --arg r "$ref@$digest" '. + {($n): $r}' <<<"$images")
+          }
+          build_one intake   intake  intake/Dockerfile
+          build_one demo     demo    demo/Dockerfile
+          build_one console  console console/Dockerfile
+          build_one tune     .       deploy/tune.Dockerfile
+          build_one postgres deploy  deploy/postgres.Dockerfile
+          jq -n --arg v "${GITHUB_REF_NAME}" --argjson i "$images" '{version: $v, images: $i}' > aegisforge-release.json
+          cat aegisforge-release.json
+
+      - name: Sign the release file
+        run: cosign sign-blob --yes --bundle aegisforge-release.json.sigstore.json aegisforge-release.json
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" --title "${GITHUB_REF_NAME}" --generate-notes \
+            aegisforge-release.json aegisforge-release.json.sigstore.json

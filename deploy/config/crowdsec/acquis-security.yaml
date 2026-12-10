@@ -1,0 +1,13 @@
+# CrowdSec acquisition on the security server: its own sign-ins and system log, and the containers
+# it runs. The engine here also hears every other server's agent through its local API.
+filenames:
+  - /var/log/host/auth.log
+  - /var/log/host/syslog
+labels:
+  type: syslog
+---
+source: docker
+container_name_regexp:
+  - "aegis-.*"
+labels:
+  type: docker

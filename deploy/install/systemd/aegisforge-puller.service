@@ -1,0 +1,15 @@
+[Unit]
+Description=AegisForge release puller (verify a signed release, then start what changed)
+After=network-online.target docker.service
+Wants=network-online.target
+# A failure here is reported, never silent: the unit-failed alarm and the heartbeat see it.
+OnFailure=aegisforge-unit-failed@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/aegis-puller
+# It reads a token from memory, writes its own state and the images file, and talks to Docker.
+# It never needs the home folders.
+NoNewPrivileges=true
+ProtectHome=true
+PrivateTmp=true

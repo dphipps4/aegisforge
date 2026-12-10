@@ -1,0 +1,359 @@
+# The SECURITY server: everything that must survive an attack on the other two. The alarm, the
+# evidence and the authority over every credential live here, so that if the data server is lost or
+# locked you are still told, and you can still rotate every password.
+#
+#   Wazuh manager, indexer, dashboard   what changed, who came in, and what is worth waking someone
+#   CrowdSec engine                     bans, heard from the agents on every server
+#   Vault                               every credential; owns every database password
+#   ntfy                                phone push, closed to anyone without a token
+#   intake                              the one door for alerts: Wazuh, Falco and CrowdSec in,
+#                                       every channel out
+#   tune                                turns your lessons into the detectors' files, proves them
+#   Falco                               every program that starts in every container here
+#
+# Run it with:   docker compose -f deploy/compose/security.yml --env-file /etc/aegisforge/security.env up -d
+# The variables are in deploy/compose/example.env.
+#
+# NOTHING IS PUBLISHED ON A PUBLIC ADDRESS. Every port is bound to the private address
+# (SECURITY_PRIVATE_IP), to the administration address (SECURITY_ADMIN_IP) or to loopback. The cloud
+# firewall denies all public inbound as a second, independent layer, so two things must both fail
+# before any of these ports sees the internet.
+#
+# SECRETS ARE IN MEMORY. Anything secret arrives in /run/aegisforge (a memory-backed folder), from
+# the operator's encrypted settings through Vault, and is mounted read-only. The optional
+# `env_file` below is one of those; if it is absent the services start without their secrets and say
+# so, and the next install fills it.
+#
+# MEMORY BUDGET (an 8 GB server): the limits below add up to 6.5 GB, leaving the rest for the
+# operating system, the Wazuh agent and the page cache. They are a budget: raise one only by taking
+# from another.
+
+name: aegis-security
+
+x-secrets-env: &secrets-env
+  - path: /run/aegisforge/security.env
+    required: false
+
+services:
+  # ---- Wazuh -----------------------------------------------------------------------------------
+  wazuh-indexer:
+    image: wazuh/wazuh-indexer:4.14.8@sha256:929179d223dc44e40c2e5c8bdbd1df19c6f68ab8f4ac255dfce98d92ee831a17
+    container_name: aegis-wazuh-indexer
+    hostname: wazuh.indexer
+    restart: unless-stopped
+    # 3 GB with a 1.5 GB heap. The indexer wants no more than half of the memory it may use for its
+    # heap, and the rest as page cache. Raise only with evidence.
+    mem_limit: 3g
+    environment:
+      OPENSEARCH_JAVA_OPTS: "-Xms1536m -Xmx1536m"
+      bootstrap.memory_lock: "true"
+    ulimits:
+      memlock: { soft: -1, hard: -1 }
+      nofile: { soft: 65536, hard: 65536 }
+    # NO published port. The manager's Filebeat and the dashboard reach it over this compose network.
+    #
+    # MOUNT PATHS COME FROM UPSTREAM. The indexer reads its configuration and certificates from
+    # /usr/share/wazuh-indexer/config/... Getting a path wrong is not a visible mount error: the
+    # container starts on its BUNDLED DEFAULTS, including demonstration certificates, so every file
+    # you inspect looks right while the security tool fails against a CA it was never shown.
+    volumes:
+      - /var/lib/aegisforge/wazuh/indexer:/var/lib/wazuh-indexer
+      - /etc/aegisforge/tls/wazuh/wazuh.indexer.pem:/usr/share/wazuh-indexer/config/certs/wazuh.indexer.pem:ro
+      - /etc/aegisforge/tls/wazuh/wazuh.indexer-key.pem:/usr/share/wazuh-indexer/config/certs/wazuh.indexer.key:ro
+      - /etc/aegisforge/tls/wazuh/root-ca.pem:/usr/share/wazuh-indexer/config/certs/root-ca.pem:ro
+      - /etc/aegisforge/tls/wazuh/admin.pem:/usr/share/wazuh-indexer/config/certs/admin.pem:ro
+      - /etc/aegisforge/tls/wazuh/admin-key.pem:/usr/share/wazuh-indexer/config/certs/admin-key.pem:ro
+      - ../config/wazuh/wazuh-indexer.yml:/usr/share/wazuh-indexer/config/opensearch.yml:ro
+      # Read only when the security tool applies the Google sign-in domains; inert otherwise.
+      - ../config/wazuh/oidc:/usr/share/wazuh-indexer/config/oidc:ro
+      - /etc/aegisforge/wazuh/rolesmapping.json:/usr/share/wazuh-indexer/config/oidc/rolesmapping.json:ro
+    networks:
+      default:
+        aliases: [wazuh.indexer]
+
+  wazuh-manager:
+    image: wazuh/wazuh-manager:4.14.8@sha256:6b53d4cc5c013b08157471d11f7a7c2c45f9e8238f3958e3b2f04ec1773ecbd4
+    container_name: aegis-wazuh-manager
+    hostname: wazuh-manager
+    restart: unless-stopped
+    mem_limit: 1g
+    depends_on:
+      - wazuh-indexer
+    env_file: *secrets-env
+    environment:
+      # FILEBEAT IS ON. The manager image runs Filebeat as a service pointed at the indexer; the
+      # indexer is always present here, so alerts reach the dashboard with no extra step. (A
+      # deployment with no indexer would turn it off with an empty `down` file in its service
+      # folder.) The indexer's password arrives as INDEXER_PASSWORD and the API's as API_PASSWORD
+      # from /run/aegisforge/security.env.
+      INDEXER_URL: https://wazuh.indexer:9200
+      INDEXER_USERNAME: admin
+      FILEBEAT_SSL_VERIFICATION_MODE: full
+      SSL_CERTIFICATE_AUTHORITIES: /etc/ssl/root-ca.pem
+      SSL_CERTIFICATE: /etc/ssl/filebeat.pem
+      SSL_KEY: /etc/ssl/filebeat.key
+      API_USERNAME: wazuh-wui
+    # Install intake's integration script with the owner and mode Wazuh requires, then start the
+    # image's own init. A failed install is not fatal: the manager still judges, and intake
+    # simply hears nothing until the next start.
+    entrypoint: ["/bin/bash", "-c", "install -m 0750 -o root -g wazuh /wazuh-integrations-stage/custom-aegis /wazuh-integrations-stage/custom-aegis.py /var/ossec/integrations/ 2>/dev/null; exec /init"]
+    ports:
+      - "${SECURITY_PRIVATE_IP:?set SECURITY_PRIVATE_IP}:1514:1514"   # agent events
+      - "${SECURITY_PRIVATE_IP}:1515:1515"                           # agent enrollment (password-gated)
+      # The manager's API can rewrite agent configuration, which is to say blind the thing watching
+      # it. It is published on the administration address and loopback only, never the private
+      # network: another server on the private network must not be able to even reach it.
+      - "${SECURITY_ADMIN_IP:?set SECURITY_ADMIN_IP}:55000:55000"
+      - "127.0.0.1:55000:55000"
+    volumes:
+      - ../config/wazuh/ossec.conf:/wazuh-config-mount/etc/ossec.conf:ro
+      # The rules, decoders and lists the tuning script renders from your lessons.
+      - /etc/aegisforge/wazuh/rules:/wazuh-config-mount/etc/rules:ro
+      - /var/lib/aegisforge/wazuh/data:/var/ossec/data
+      # THE API'S ACCOUNT DATABASE. Without this mount it lives in the container's writable layer, and
+      # every recreate resets the API users to the shipped default passwords. Owned by uid 999.
+      - /var/lib/aegisforge/wazuh/api-config:/var/ossec/api/configuration
+      # THE ALERT ARCHIVE, the evidence trail. Without this mount a recreate destroys it, which is
+      # the moment you least want to lose the record of what fired.
+      - /var/lib/aegisforge/wazuh/logs:/var/ossec/logs
+      - /var/lib/aegisforge/wazuh/filebeat:/var/lib/filebeat
+      # Intake's integration script, staged read-only and installed by the entrypoint above.
+      - ../config/wazuh/custom-aegis:/wazuh-integrations-stage/custom-aegis:ro
+      - ../../intake/wazuh_integration.py:/wazuh-integrations-stage/custom-aegis.py:ro
+      # Where the integration finds intake's address and token.
+      - /run/aegisforge:/run/aegisforge:ro
+      - /etc/aegisforge/tls/wazuh/root-ca.pem:/etc/ssl/root-ca.pem:ro
+      - /etc/aegisforge/tls/wazuh/wazuh.manager.pem:/etc/ssl/filebeat.pem:ro
+      - /etc/aegisforge/tls/wazuh/wazuh.manager-key.pem:/etc/ssl/filebeat.key:ro
+    ulimits:
+      nofile: { soft: 655360, hard: 655360 }
+    networks:
+      default:
+        aliases: [wazuh.manager]
+
+  wazuh-dashboard:
+    image: wazuh/wazuh-dashboard:4.14.8@sha256:b8e3d43711f29596dad12051a548abd0ed84692544f451d14ac2fc0c0b6a85c8
+    container_name: aegis-wazuh-dashboard
+    restart: unless-stopped
+    mem_limit: 1g
+    depends_on:
+      - wazuh-indexer
+    env_file: *secrets-env
+    environment:
+      INDEXER_URL: https://wazuh.indexer:9200
+      INDEXER_USERNAME: admin
+      DASHBOARD_USERNAME: kibanaserver
+      WAZUH_API_URL: https://wazuh.manager
+      API_USERNAME: wazuh-wui
+      # Google sign-in. The id and secret arrive from /run/aegisforge/security.env, never from here.
+      WAZUH_OIDC_BASE_URL: ${WAZUH_OIDC_BASE_URL:?set WAZUH_OIDC_BASE_URL}
+    volumes:
+      - /etc/aegisforge/tls/wazuh/wazuh.dashboard.pem:/usr/share/wazuh-dashboard/certs/wazuh-dashboard.pem:ro
+      - /etc/aegisforge/tls/wazuh/wazuh.dashboard-key.pem:/usr/share/wazuh-dashboard/certs/wazuh-dashboard-key.pem:ro
+      - /etc/aegisforge/tls/wazuh/root-ca.pem:/usr/share/wazuh-dashboard/certs/root-ca.pem:ro
+      # opensearch_dashboards.oidc.yml for Google sign-in (the default), or opensearch_dashboards.yml
+      # for password sign-in only.
+      - ../config/wazuh/${DASHBOARD_CONFIG:-opensearch_dashboards.oidc.yml}:/usr/share/wazuh-dashboard/config/opensearch_dashboards.yml:ro
+      - /var/lib/aegisforge/wazuh/dashboard:/usr/share/wazuh-dashboard/data/wazuh/config
+    networks:
+      default:
+        aliases: [wazuh.dashboard]
+    ports:
+      # The administration address only. The dashboard is a large third-party application and stays
+      # off the internet.
+      - "${SECURITY_ADMIN_IP}:443:5601"
+
+  # ---- CrowdSec engine -------------------------------------------------------------------------
+  crowdsec:
+    image: crowdsecurity/crowdsec:v1.8.1@sha256:0f2523fa61ef507f15d953045cface490cc880670c62f2755ced17524107f71a
+    container_name: aegis-crowdsec
+    restart: unless-stopped
+    mem_limit: 256m
+    env_file: *secrets-env
+    environment:
+      COLLECTIONS: "crowdsecurity/sshd crowdsecurity/linux"
+      GID: "0"
+    ports:
+      # The local API, for the agent on web and the bouncers on every server. Private network only.
+      - "${SECURITY_PRIVATE_IP}:8080:8080"
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ../config/crowdsec/acquis-security.yaml:/etc/crowdsec/acquis.yaml:ro
+      # Remediation profiles, mounted so the notification lines survive an image pull.
+      - ../config/crowdsec/profiles.yaml:/etc/crowdsec/profiles.yaml:ro
+      - ../config/crowdsec/notifications/intake.yaml:/etc/crowdsec/notifications/intake.yaml:ro
+      # Lessons rendered for CrowdSec by the tuning script: whitelists, scenarios, trust lists.
+      - /etc/aegisforge/crowdsec/parsers:/etc/crowdsec/parsers/s02-enrich/aegis:ro
+      - /etc/aegisforge/crowdsec/scenarios:/etc/crowdsec/scenarios/aegis:ro
+      - /var/lib/aegisforge/crowdsec/data:/var/lib/crowdsec/data
+      # THE CONFIG DIRECTORY ITSELF, so the engine's identity survives a recreate. The image seeds an
+      # empty directory once; without this mount every recreate registers a NEW engine and leaves the
+      # last one "offline" in the console. The file mounts above sit on top of this one.
+      - /var/lib/aegisforge/crowdsec/etc:/etc/crowdsec
+      - /var/log:/var/log/host:ro
+      # Read-only, for the `docker` acquisition. A socket is root on the host: this is the one
+      # container here that has it, and only to read container logs.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    healthcheck:
+      test: ["CMD", "cscli", "lapi", "status"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # ---- Vault -----------------------------------------------------------------------------------
+  vault:
+    image: hashicorp/vault:1.18@sha256:750bb37c1638fa194ab37053a81618c61bb0491ddec6fccac87c07a8e6cd8166
+    container_name: aegis-vault
+    restart: unless-stopped
+    # IPC_LOCK memory counts against the cap.
+    mem_limit: 256m
+    cap_add:
+      - IPC_LOCK
+    command: vault server -config=/vault/config/vault.hcl
+    environment:
+      VAULT_ADDR: "https://127.0.0.1:8200"
+      VAULT_CACERT: "/vault/tls/server.crt"
+    ports:
+      # Other servers (private network) and people (administration address). NEVER a public address.
+      - "${SECURITY_PRIVATE_IP}:8200:8200"
+      - "${SECURITY_ADMIN_IP}:8200:8200"
+    volumes:
+      - /var/lib/aegisforge/vault/file:/vault/file
+      - ../config/vault/vault.hcl:/vault/config/vault.hcl:ro
+      - /etc/aegisforge/tls/vault:/vault/tls:ro
+      # The audit log. A SIBLING of the secrets path, never inside it: a Wazuh rule watches the
+      # secrets folder and a log that changes on every request must not live under it. The image
+      # chowns /vault/logs to the vault user at start.
+      - /var/lib/aegisforge/vault/audit:/vault/logs
+    healthcheck:
+      # A sealed Vault (exit code 2) still counts as healthy: it is up and waiting for the operator.
+      test: ["CMD-SHELL", "vault status >/dev/null 2>&1; rc=$$?; [ $$rc -eq 0 ] || [ $$rc -eq 2 ]"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # ---- ntfy ------------------------------------------------------------------------------------
+  # Phone push. Deny-all with tokens: intake publishes with one, your phone subscribes with another.
+  # It lives here, so losing the data server no longer silences it.
+  ntfy:
+    image: binwiederhier/ntfy:v2.14.0@sha256:5a051798d14138c3ecb12c038652558ab6a077e1aceeb867c151cbf5fa8451ef
+    container_name: aegis-ntfy
+    restart: unless-stopped
+    mem_limit: 128m
+    command: serve
+    environment:
+      # BASE_URL MUST BE THE ADDRESS YOUR PHONE USES, not the private one. It is the URL ntfy
+      # advertises and the one the phone app fetches message bodies from after a push wake-up, so a
+      # private address here means the push arrives and the fetch fails. It must also match what the
+      # phone app has EXACTLY (http against https, a number against a name, a trailing slash), or
+      # no push arrives and nothing is logged as an error on either end.
+      NTFY_BASE_URL: ${NTFY_BASE_URL:?set NTFY_BASE_URL}
+      # The relay that lets a self-hosted ntfy wake an iPhone. iOS does not let an app hold a
+      # background socket, so the push must arrive through Apple's service, and only the project's own
+      # server holds that certificate. What leaves your servers is a hashed topic and the fact that a
+      # message occurred: never the body, the title, the priority or the sender. Set it empty to
+      # turn it off, and alerts then appear only when you open the app.
+      NTFY_UPSTREAM_BASE_URL: ${NTFY_UPSTREAM_BASE_URL:-https://ntfy.sh}
+      # Without a cache FILE the message cache is memory-only and every restart erases the alert
+      # history, which is the thing you look for after an incident.
+      NTFY_CACHE_FILE: /var/lib/ntfy/cache.db
+      NTFY_CACHE_DURATION: "168h"
+      NTFY_AUTH_FILE: /var/lib/ntfy/auth.db
+      NTFY_AUTH_DEFAULT_ACCESS: deny-all
+      NTFY_BEHIND_PROXY: "false"
+      NTFY_LISTEN_HTTP: ":8090"
+    ports:
+      - "${SECURITY_PRIVATE_IP}:8090:8090"
+      - "${SECURITY_ADMIN_IP}:8090:8090"
+      # Loopback, for senders on this server.
+      - "127.0.0.1:8090:8090"
+    volumes:
+      - /var/lib/aegisforge/ntfy:/var/lib/ntfy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O- http://localhost:8090/v1/health | grep -q healthy"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  # ---- Alert intake ----------------------------------------------------------------------------
+  intake:
+    # The release puller replaces this with a signed image by digest (AEGIS_IMAGE_INTAKE in
+    # /etc/aegisforge/images.env). Locally it is built from the repository.
+    image: ${AEGIS_IMAGE_INTAKE:-aegis-intake:local}
+    build:
+      context: ../../intake
+    container_name: aegis-intake
+    restart: unless-stopped
+    mem_limit: 128m
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      # Inside the container it listens on every interface; the PUBLISHED port below is what is
+      # bound to a private address.
+      AEGIS_INTAKE_BIND: "0.0.0.0"
+      AEGIS_INTAKE_PORT: "8480"
+    ports:
+      - "${SECURITY_PRIVATE_IP}:8480:8480"
+      - "127.0.0.1:8480:8480"
+    volumes:
+      # The token, the database login and each channel's secret, in memory, read-only.
+      - /run/aegisforge:/run/aegisforge:ro
+      # The spool and the channel cache: the only place it writes. The folder is owned by uid 10001.
+      - /var/lib/aegisforge/intake:/var/lib/aegisforge
+    tmpfs:
+      - /tmp
+
+  # ---- The tuning script -----------------------------------------------------------------------
+  tune:
+    image: ${AEGIS_IMAGE_TUNE:-aegis-tune:local}
+    build:
+      context: ../..
+      dockerfile: deploy/tune.Dockerfile
+    container_name: aegis-tune
+    restart: unless-stopped
+    mem_limit: 256m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # NOT the Docker socket. The script proves a rendered file by running the detector's own tester,
+    # and it does that in the running detector containers, reached by SSH over the private network
+    # with a key delivered into memory. A socket here would be root on the host.
+    volumes:
+      - /run/aegisforge:/run/aegisforge:ro
+      - /run/aegisforge/tune-ssh:/home/aegis-tune/.ssh:ro
+      # Where it installs this server's own rendered files. The other servers' are written over SSH.
+      - /etc/aegisforge/wazuh/rules:/rendered/wazuh/rules
+      - /etc/aegisforge/crowdsec/parsers:/rendered/crowdsec/parsers
+      - /etc/aegisforge/crowdsec/scenarios:/rendered/crowdsec/scenarios
+      - /etc/aegisforge/falco/rules.d:/rendered/falco/rules.d
+      - /var/lib/aegisforge/tune:/var/lib/aegisforge
+    environment:
+      HOME: /home/aegis-tune
+      AEGIS_TUNE_ROLE: security
+      AEGIS_TUNE_RENDERED: /rendered
+
+  # ---- Falco -----------------------------------------------------------------------------------
+  falco:
+    # 448m, MEASURED: Falco peaks near 372 MiB while it loads its rules and opens the kernel probe,
+    # then settles near 64 MiB. At 128m the kernel killed it on every start.
+    # 0.45.2 because older versions' kernel probes are rejected by newer kernels' verifier.
+    mem_limit: 448m
+    image: falcosecurity/falco:0.45.2@sha256:1562a643953f938e02f47319b5214d93a235f11f646d60e9b8a516fd5a64698e
+    container_name: aegis-falco
+    restart: unless-stopped
+    privileged: true
+    # Here Falco writes its JSON to a file the Wazuh agent on this server reads, so there is one
+    # route for every event: detector, then Wazuh, then intake.
+    command: ["/usr/bin/falco", "-o", "engine.kind=modern_ebpf", "-o", "json_output=true", "-o", "stdout_output.enabled=false", "-o", "file_output.enabled=true", "-o", "file_output.keep_alive=true", "-o", "file_output.filename=/var/log/aegisforge/falco.json"]
+    volumes:
+      - /var/run/docker.sock:/host/var/run/docker.sock:ro
+      - /proc:/host/proc:ro
+      - /etc:/host/etc:ro
+      # Lessons rendered for Falco by the tuning script. Loaded after Falco's stock rules.
+      - /etc/aegisforge/falco/rules.d:/etc/falco/rules.d:ro
+      - /var/log/aegisforge:/var/log/aegisforge

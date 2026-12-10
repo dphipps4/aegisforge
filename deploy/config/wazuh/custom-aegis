@@ -1,0 +1,6 @@
+#!/bin/sh
+# Wazuh runs an integration named "custom-aegis" as /var/ossec/integrations/custom-aegis, with the
+# alert file as its first argument. This wrapper hands it to intake's own script, which validates
+# the path, reads the intake address and token from /run/aegisforge, always exits 0, and so can
+# never crash the integration daemon.
+exec /var/ossec/framework/python/bin/python3 /var/ossec/integrations/custom-aegis.py "$@"

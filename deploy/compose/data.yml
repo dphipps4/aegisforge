@@ -1,0 +1,127 @@
+# The DATA server: Postgres, and nothing else that can be reached from outside it.
+#
+#   Postgres 16     your product's data and the `aegis` schema (lessons, alerts, the ladder's log)
+#   Falco           every program that starts in every container here
+#
+# The host also runs the Wazuh agent, the CrowdSec firewall bouncer, pgBackRest's timers and the
+# ladder (/usr/local/sbin/aegis-ladder); those are installed by deploy/install/agent.sh, not here.
+#
+# Run it with:   docker compose -f deploy/compose/data.yml --env-file /etc/aegisforge/data.env up -d
+#
+# POSTGRES BINDS ONLY THE PRIVATE ADDRESS. The socket never exists on the public interface at all,
+# and the cloud firewall denies all public inbound as a second, independent layer: two things must
+# both fail before 5432 sees the internet.
+
+name: aegis-data
+
+services:
+  postgres:
+    # Postgres 16 plus pgBackRest. Built from deploy/postgres.Dockerfile, whose base is pinned by tag
+    # and digest. The release puller swaps in a signed image through AEGIS_IMAGE_POSTGRES.
+    image: ${AEGIS_IMAGE_POSTGRES:-aegis-postgres:16}
+    build:
+      context: ..
+      dockerfile: postgres.Dockerfile
+    # The ladder (aegis-ladder) runs its SQL with `docker exec -u postgres aegis-postgres psql`,
+    # on the server itself, as the database's own local superuser, so this name is a contract.
+    container_name: aegis-postgres
+    restart: unless-stopped
+    stop_grace_period: 60s
+    # 4 GB server: 1.5 GB for Postgres, 448 MB for Falco, the rest for the agent and the cache.
+    # shared_buffers is 512 MB, plus about 60 connections and autovacuum at peak.
+    mem_limit: 1536m
+    shm_size: 256mb
+    env_file:
+      # PGBACKREST_REPO1_CIPHER_PASS, delivered into memory by the installer.
+      - path: /run/aegisforge/pgbackrest.env
+        required: false
+    environment:
+      # The superuser's password is only needed the first time the data directory is created. It is
+      # read from a file in memory, never from an environment variable.
+      POSTGRES_PASSWORD_FILE: /run/aegisforge/secrets/postgres-superuser
+      POSTGRES_DB: ${POSTGRES_DB:-app}
+      PGDATA: /var/lib/postgresql/data/pgdata
+      # The offsite repository, from your settings. See deploy/config/pgbackrest.conf.
+      PGBACKREST_STANZA: aegis
+      PGBACKREST_REPO1_SFTP_HOST: ${PGBACKREST_REPO1_SFTP_HOST:?set PGBACKREST_REPO1_SFTP_HOST}
+      PGBACKREST_REPO1_SFTP_HOST_USER: ${PGBACKREST_REPO1_SFTP_HOST_USER:?set PGBACKREST_REPO1_SFTP_HOST_USER}
+      PGBACKREST_REPO1_SFTP_HOST_PORT: ${PGBACKREST_REPO1_SFTP_HOST_PORT:-23}
+      PGBACKREST_REPO1_SFTP_HOST_FINGERPRINT: ${PGBACKREST_REPO1_SFTP_HOST_FINGERPRINT:?set PGBACKREST_REPO1_SFTP_HOST_FINGERPRINT}
+      PGBACKREST_REPO1_PATH: ${PGBACKREST_REPO1_PATH:-/home/aegis-backups}
+    command:
+      - postgres
+      - -c
+      - hba_file=/etc/postgresql/pg_hba.conf
+      - -c
+      - ssl=on
+      - -c
+      - ssl_cert_file=/etc/postgresql/certs/server.crt
+      - -c
+      - ssl_key_file=/etc/postgresql/certs/server.key
+      # Passwords are stored as SCRAM hashes, never as something that can be replayed.
+      - -c
+      - password_encryption=scram-sha-256
+      # Continuous archive: every completed WAL segment, and at least one every five minutes, goes
+      # offsite, so a restore replays minutes and not a day.
+      - -c
+      - archive_mode=on
+      - -c
+      - archive_command=pgbackrest --stanza=aegis archive-push %p
+      - -c
+      - archive_timeout=300
+      - -c
+      - wal_level=replica
+      - -c
+      - shared_buffers=512MB
+      # A planner hint, not an allocation. 1 GB, not 2: the container's cap includes the page cache.
+      - -c
+      - effective_cache_size=1GB
+      - -c
+      - log_line_prefix=%m [%p] %u@%d
+      - -c
+      - log_connections=on
+    ports:
+      # The private address only. The ladder's firewall chain and the cloud firewall are the second
+      # and third layers.
+      - "${DATA_PRIVATE_IP:?set DATA_PRIVATE_IP}:5432:5432"
+    volumes:
+      # The data volume. The folder is owned by uid 999 (the postgres user in the image).
+      - /var/lib/aegisforge/postgres:/var/lib/postgresql/data
+      - ../config/postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+      - ../config/pgbackrest.conf:/etc/pgbackrest/pgbackrest.conf:ro
+      # The schema and roles, run once when the data directory is first created.
+      - ../../db/schema.sql:/docker-entrypoint-initdb.d/10-schema.sql:ro
+      - ../../db/roles.sql:/docker-entrypoint-initdb.d/20-roles.sql:ro
+      - ../config/postgres/30-vaultadmin.sh:/docker-entrypoint-initdb.d/30-vaultadmin.sh:ro
+      # Secrets and keys, host-staged in memory or generated on the host, read-only. NONE is in the image.
+      - /run/aegisforge/secrets/postgres-superuser:/run/aegisforge/secrets/postgres-superuser:ro
+      - /run/aegisforge/pgbackrest:/run/aegisforge/pgbackrest:ro
+      - /etc/aegisforge/tls/postgres:/etc/postgresql/certs:ro
+      - pgbackrest_spool:/var/spool/pgbackrest
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  falco:
+    # 448m, measured: see the security server's compose file.
+    mem_limit: 448m
+    image: falcosecurity/falco:0.45.2@sha256:1562a643953f938e02f47319b5214d93a235f11f646d60e9b8a516fd5a64698e
+    container_name: aegis-falco
+    restart: unless-stopped
+    privileged: true
+    # The data server has no log shipper, so Falco writes its JSON to a file that the Wazuh agent on
+    # this host reads (deploy/install/agent.sh), and Wazuh sends it on.
+    command: ["/usr/bin/falco", "-o", "engine.kind=modern_ebpf", "-o", "json_output=true", "-o", "stdout_output.enabled=false", "-o", "file_output.enabled=true", "-o", "file_output.keep_alive=true", "-o", "file_output.filename=/var/log/aegisforge/falco.json"]
+    volumes:
+      - /var/run/docker.sock:/host/var/run/docker.sock:ro
+      - /proc:/host/proc:ro
+      - /etc:/host/etc:ro
+      # Lessons rendered for Falco by the tuning script on the security server, loaded after the stock rules.
+      - /etc/aegisforge/falco/rules.d:/etc/falco/rules.d:ro
+      - /var/log/aegisforge:/var/log/aegisforge
+
+volumes:
+  pgbackrest_spool:

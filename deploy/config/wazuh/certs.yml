@@ -1,0 +1,20 @@
+# Node definitions for upstream's certificate generator (wazuh-certs-tool), which makes the TLS
+# certificates the indexer, the manager's Filebeat and the dashboard use between themselves.
+#
+# The names are DOTTED (`wazuh.indexer`, not `wazuh-indexer`) because the generator validates each
+# entry as an address or a DNS name and rejects a bare service name. The compose services carry
+# matching network aliases. One value per node: the generator rejects every list form.
+#
+# Without this file the generator can run, exit 0 and produce NOTHING, and Docker then creates
+# DIRECTORIES named *.pem at the bind-mount points, which surfaces later as a dashboard sign-in error
+# that mentions neither certificates nor directories.
+nodes:
+  indexer:
+    - name: wazuh.indexer
+      ip: wazuh.indexer
+  server:
+    - name: wazuh.manager
+      ip: wazuh.manager
+  dashboard:
+    - name: wazuh.dashboard
+      ip: wazuh.dashboard
