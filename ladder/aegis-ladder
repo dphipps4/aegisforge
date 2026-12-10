@@ -1,0 +1,279 @@
+#!/bin/bash
+# The response ladder, rungs 1 and 2, on the data server.
+#
+#   aegis-ladder trip [reason]     Wazuh runs this when a floor rule fires
+#   aegis-ladder release           a person: it was a false alarm
+#   aegis-ladder release --auto    the timer: the bounded hold expired
+#   aegis-ladder hold              a person: it is real, stay contained
+#   aegis-ladder window MINUTES    planned work: triggers alert but do not trip (1 to 120)
+#   aegis-ladder window --close    end the window now
+#   aegis-ladder read-only on|off  rung 2 by itself
+#   aegis-ladder status
+#
+# THE CONTRACT: contain, never destroy.
+#   1. EVIDENCE FIRST. State is saved and copied offsite before anything changes.
+#   2. BLOCK. New connections from the private network are dropped, except the product's own
+#      database port from the web server, connections already open, and the administration path.
+#      The product keeps running; every other way in is shut.
+#   3. READ-ONLY (if rung 2 is automatic). The product's login is moved from the writing group to
+#      the reading group. Customers are still served; saving waits.
+#   4. TELL every channel, through intake on the security server.
+#   5. ARM THE RELEASE. A timer lifts both rungs after at most 30 minutes unless a person holds.
+# It never deletes, never rotates a key, never writes to a backup.
+#
+# BOUNDED ON PURPOSE. With an unbounded hold, one false alarm at night is an outage until someone
+# wakes. Staying contained takes a person's decision, and so does releasing early. Only the
+# release at the limit is automatic, and it says plainly that it is not an all-clear.
+#
+# EVERYTHING IS LOCAL. The script, its settings and its timer live on this server. It needs no
+# other server to act or to release, because the network may be the thing under attack.
+#
+# NOT `set -e`, deliberately. A trip must finish: if one step fails, the firewall rules still go
+# in and the message still goes out. Every step ends in `|| true` for that reason.
+set -u
+set -o pipefail
+
+RUN_DIR=${AEGIS_RUN_DIR:-/run/aegisforge}
+CONF=${AEGIS_LADDER_CONF:-/etc/aegisforge/ladder.conf}
+EVIDENCE_ROOT=${AEGIS_EVIDENCE_ROOT:-/var/lib/aegisforge/incidents}
+ACTIVE=$RUN_DIR/ladder.active          # in memory: a restart comes back released, by design
+HOLD=$RUN_DIR/ladder.hold
+WINDOW=$RUN_DIR/ladder.window
+CHAIN=AEGIS_BLOCK
+CEILING_MINUTES=30                     # the most a rung may hold by itself. A floor, not a setting.
+WINDOW_MAX_MINUTES=120
+SELF=$(readlink -f "$0" 2>/dev/null || echo "$0")
+
+# Settings are read as KEY=VALUE lines and never executed, so a bad file cannot run anything.
+setting() { # key, default
+  local value=""
+  [[ -r "$CONF" ]] && value=$(grep -E "^$1=" "$CONF" 2>/dev/null | tail -n 1 | cut -d= -f2-)
+  printf '%s' "${value:-$2}"
+}
+PRIVATE_CIDR=$(setting PRIVATE_CIDR 10.0.0.0/16)       # what "the private network" is
+ADMIN_IF=$(setting ADMIN_IF tailscale0)                # the administration path's interface
+KEEP_OPEN=$(setting KEEP_OPEN "")                      # "address:port address:port": the product's database path
+RELEASE_MINUTES=$(setting RELEASE_MINUTES 30)
+RUNG2_MODE=$(setting RUNG2_MODE automatic)             # automatic | ask
+PRODUCT_LOGIN=$(setting PRODUCT_LOGIN svc_app)
+RW_GROUP=$(setting RW_GROUP app_rw)
+RO_GROUP=$(setting RO_GROUP app_ro)
+PSQL=$(setting PSQL "docker exec -i -u postgres aegis-postgres psql -q -v ON_ERROR_STOP=1 -d postgres")
+INTAKE_URL=$(setting INTAKE_URL "")                    # https://security-address:8090
+INTAKE_TOKEN_FILE=$(setting INTAKE_TOKEN_FILE "$RUN_DIR/intake-token")
+EVIDENCE_REMOTE=$(setting EVIDENCE_REMOTE "")          # an rsync destination, offsite
+EVIDENCE_SSH=$(setting EVIDENCE_SSH "ssh -o ConnectTimeout=10 -o BatchMode=yes")
+SERVER=$(setting SERVER data)
+
+# The limit is a ceiling. A bad or larger value falls back to it, so no spelling of the settings
+# arms a longer hold.
+[[ "$RELEASE_MINUTES" =~ ^[0-9]+$ ]] || RELEASE_MINUTES=$CEILING_MINUTES
+(( RELEASE_MINUTES >= 1 && RELEASE_MINUTES <= CEILING_MINUTES )) || RELEASE_MINUTES=$CEILING_MINUTES
+# Names used in SQL come from settings; allow only plain identifiers.
+for name in "$PRODUCT_LOGIN" "$RW_GROUP" "$RO_GROUP"; do
+  [[ "$name" =~ ^[a-z_][a-z0-9_]*$ ]] || { echo "refused: '$name' is not a plain role name" >&2; exit 2; }
+done
+
+log() { logger -t aegis-ladder "$*" 2>/dev/null || true; echo "$*"; }
+
+# Tell intake, which tells every channel. The token goes to curl through a config on standard
+# input, so it never appears in a process list. Bounded and fail-soft: nothing here can delay or
+# undo containment.
+tell() { # action, rung, summary
+  [[ -n "$INTAKE_URL" && -r "$INTAKE_TOKEN_FILE" ]] || { log "not told ($1): intake is not configured"; return 0; }
+  local body
+  body=$(printf '{"action":"%s","rung":%s,"server":"%s","summary":"%s"}' "$1" "$2" "$SERVER" "${3//\"/\'}")
+  printf 'header = "Authorization: Bearer %s"\nheader = "Content-Type: application/json"\n' "$(cat "$INTAKE_TOKEN_FILE")" \
+    | timeout 15 curl -s -m 10 -K - -d "$body" "$INTAKE_URL/v1/ladder" >/dev/null 2>&1 || log "not told ($1): intake did not answer"
+  return 0
+}
+
+sql() { printf '%s\n' "$1" | timeout 30 $PSQL; }
+
+read_only_on() {
+  sql "REVOKE $RW_GROUP FROM $PRODUCT_LOGIN; GRANT $RO_GROUP TO $PRODUCT_LOGIN;
+       SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = '$PRODUCT_LOGIN';" >/dev/null
+}
+read_only_off() {
+  sql "REVOKE $RO_GROUP FROM $PRODUCT_LOGIN; GRANT $RW_GROUP TO $PRODUCT_LOGIN;
+       SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = '$PRODUCT_LOGIN';" >/dev/null
+}
+is_read_only() {
+  [[ "$(sql "\\pset tuples_only on
+SELECT pg_has_role('$PRODUCT_LOGIN', '$RO_GROUP', 'member') AND NOT pg_has_role('$PRODUCT_LOGIN', '$RW_GROUP', 'member');" 2>/dev/null | tr -d ' \n')" == t ]]
+}
+
+block_on() {
+  iptables -N "$CHAIN" 2>/dev/null
+  iptables -F "$CHAIN"
+  iptables -A "$CHAIN" -i lo -j RETURN
+  iptables -A "$CHAIN" -i "$ADMIN_IF" -j RETURN
+  iptables -A "$CHAIN" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
+  local pair
+  for pair in $KEEP_OPEN; do                 # the product's own way to its data stays open
+    [[ "$pair" =~ ^([0-9.]+):([0-9]+)$ ]] || continue
+    iptables -A "$CHAIN" -s "${BASH_REMATCH[1]}" -p tcp --dport "${BASH_REMATCH[2]}" -j RETURN
+  done
+  iptables -A "$CHAIN" -s "$PRIVATE_CIDR" -j DROP
+  iptables -C INPUT -j "$CHAIN" 2>/dev/null || iptables -I INPUT 1 -j "$CHAIN"
+  # Ports that containers publish are forwarded, and never pass INPUT. Cover them the same way.
+  iptables -C FORWARD -j "$CHAIN" 2>/dev/null || iptables -I FORWARD 1 -j "$CHAIN"
+}
+block_off() {
+  iptables -D INPUT -j "$CHAIN" 2>/dev/null || true
+  iptables -D FORWARD -j "$CHAIN" 2>/dev/null || true
+  iptables -F "$CHAIN" 2>/dev/null || true
+  iptables -X "$CHAIN" 2>/dev/null || true
+}
+cancel_timer() {
+  systemctl stop aegisforge-ladder-release.timer 2>/dev/null || true
+  systemctl stop aegisforge-ladder-release.service 2>/dev/null || true
+}
+
+save_evidence() { # directory
+  mkdir -p "$1"
+  { ps auxf; echo ---; ss -tupan; echo ---; docker ps -a; echo ---; last -50; } > "$1/state.txt" 2>&1 || true
+  timeout 20 journalctl --since "-1 hour" > "$1/journal-1h.txt" 2>&1 || true
+  iptables -S > "$1/firewall-before.txt" 2>&1 || true
+  tar czf "$1.tar.gz" -C "$(dirname "$1")" "$(basename "$1")" 2>/dev/null || true
+  if [[ -n "$EVIDENCE_REMOTE" ]]; then
+    timeout 60 rsync -a -e "$EVIDENCE_SSH" "$1.tar.gz" "$EVIDENCE_REMOTE" 2>>"$1/push.err" || true
+  fi
+}
+
+cmd_trip() {
+  local reason=${1:-"a floor rule fired"}
+  mkdir -p "$RUN_DIR"
+  [[ -f "$ACTIVE" ]] && exit 0                         # single fire: already contained
+
+  # A maintenance window. The end time is read here, from the file, on every trip, so a window
+  # cannot outlive its time even if the timer that clears it never fires.
+  if [[ -f "$WINDOW" ]]; then
+    local until_epoch
+    until_epoch=$(tr -dc '0-9' < "$WINDOW" 2>/dev/null || true)
+    if [[ -n "$until_epoch" ]] && (( until_epoch > $(date +%s) )); then
+      log "trip ignored: a maintenance window is open until epoch $until_epoch"
+      exit 0
+    fi
+    mv -f "$WINDOW" "$WINDOW.expired" 2>/dev/null || true
+  fi
+  date -u > "$ACTIVE"
+
+  local stamp evidence
+  stamp=$(date -u +%Y%m%dT%H%M%SZ)
+  evidence=$EVIDENCE_ROOT/incident-$stamp
+  save_evidence "$evidence"                            # 1. evidence, before anything changes
+  block_on >>"$evidence/block.log" 2>&1 || true        # 2. rung 1
+  local rungs="Block"
+  if [[ "$RUNG2_MODE" == automatic ]]; then            # 3. rung 2
+    read_only_on >>"$evidence/read-only.log" 2>&1 && rungs="Block and Read-only" || true
+  fi
+  tell trip 1 "Contained on $SERVER at $stamp: $reason. $rungs are on. Evidence is saved. Releases by itself in $RELEASE_MINUTES minutes unless held."
+
+  # 5. the bounded release. A transient timer: nothing to install, nothing left behind.
+  if systemd-run --quiet --collect --on-active="${RELEASE_MINUTES}min" --unit=aegisforge-ladder-release \
+       "$SELF" release --auto >>"$evidence/release-timer.log" 2>&1; then
+    echo "release armed for ${RELEASE_MINUTES} minutes" >>"$evidence/release-timer.log"
+  else
+    # The hold is now unbounded, which is the one outcome the limit exists to prevent. Say so at once.
+    echo "could not arm the release; the hold is unbounded" >>"$evidence/release-timer.log"
+    tell release_timer_failed 1 "The release timer on $SERVER could not be armed. The hold will NOT end by itself. Release or hold it by hand."
+  fi
+  exit 0
+}
+
+lift() {
+  block_off
+  read_only_off 2>/dev/null || log "read-only could not be switched off; run: aegis-ladder read-only off"
+  mv -f "$ACTIVE" "$ACTIVE.last" 2>/dev/null || true
+}
+
+cmd_release() {
+  case "${1:-}" in
+    --auto)
+      if [[ -f "$HOLD" ]]; then                        # a person's hold always outranks a clock
+        log "release refused: a hold is in effect"
+        tell hold 1 "The release timer fired on $SERVER but a person's hold is in effect. Still contained. Nothing was changed."
+        exit 0
+      fi
+      [[ -f "$ACTIVE" ]] || { log "nothing to release"; exit 0; }
+      lift
+      log "released by the timer"
+      tell auto_release 1 "The bounded hold on $SERVER reached its limit and was released. This is NOT an all-clear: nobody confirmed it was a false alarm. If it was real, trip it again and hold it."
+      ;;
+    ''|--now)
+      cancel_timer
+      mv -f "$HOLD" "$HOLD.last" 2>/dev/null || true
+      lift
+      log "released by a person"
+      tell release 1 "A person released the hold on $SERVER. The private network is open again and saving is back on."
+      ;;
+    *) echo "usage: aegis-ladder release [--auto | --now]" >&2; exit 2 ;;
+  esac
+}
+
+cmd_hold() {
+  mkdir -p "$RUN_DIR"
+  date -u > "$HOLD"
+  cancel_timer
+  log "held: the release is cancelled; contained until a person releases"
+  tell hold 1 "A person looked and HELD the containment on $SERVER. It will not release by itself."
+}
+
+cmd_window() {
+  local arg=${1:-}
+  case "$arg" in
+    --close|--expire)
+      systemctl stop aegisforge-ladder-window.timer 2>/dev/null || true
+      systemctl stop aegisforge-ladder-window.service 2>/dev/null || true
+      mv -f "$WINDOW" "$WINDOW.closed" 2>/dev/null || true
+      log "maintenance window closed"
+      tell window_close 0 "The maintenance window on $SERVER is closed. A trigger trips the ladder again."
+      ;;
+    *)
+      if ! [[ "$arg" =~ ^[0-9]+$ ]] || (( arg < 1 || arg > WINDOW_MAX_MINUTES )); then
+        echo "refused: minutes must be a whole number from 1 to $WINDOW_MAX_MINUTES (got '$arg')" >&2
+        exit 2
+      fi
+      if [[ -f "$ACTIVE" ]]; then
+        echo "refused: $SERVER is contained right now; release or hold it first" >&2
+        exit 3
+      fi
+      mkdir -p "$RUN_DIR"
+      local until_epoch=$(( $(date +%s) + arg * 60 ))
+      printf '%s\n' "$until_epoch" > "$WINDOW"
+      systemd-run --quiet --collect --on-active="${arg}min" --unit=aegisforge-ladder-window \
+        "$SELF" window --expire >/dev/null 2>&1 \
+        || log "the window's timer could not be armed; a trip still ends the window at epoch $until_epoch"
+      log "maintenance window open for $arg minutes"
+      tell window_open 0 "A person opened a maintenance window on $SERVER for $arg minutes. A trigger inside it alerts but does NOT contain."
+      ;;
+  esac
+}
+
+cmd_read_only() {
+  case "${1:-}" in
+    on)  read_only_on  && log "read-only is on: $PRODUCT_LOGIN can read and cannot change" ;;
+    off) read_only_off && log "read-only is off: $PRODUCT_LOGIN can save again" ;;
+    *)   echo "usage: aegis-ladder read-only on|off" >&2; exit 2 ;;
+  esac
+}
+
+cmd_status() {
+  if [[ -f "$ACTIVE" ]]; then echo "block: ON since $(cat "$ACTIVE")"; else echo "block: off"; fi
+  if is_read_only; then echo "read-only: ON"; else echo "read-only: off"; fi
+  if [[ -f "$HOLD" ]]; then echo "hold: by a person since $(cat "$HOLD")"; else echo "hold: none"; fi
+  if [[ -f "$WINDOW" ]]; then echo "maintenance window: open until epoch $(cat "$WINDOW")"; else echo "maintenance window: none"; fi
+  systemctl is-active --quiet aegisforge-ladder-release.timer 2>/dev/null && echo "release timer: armed" || echo "release timer: not armed"
+}
+
+case "${1:-}" in
+  trip)      shift; cmd_trip "$@" ;;
+  release)   shift; cmd_release "$@" ;;
+  hold)      cmd_hold ;;
+  window)    shift; cmd_window "$@" ;;
+  read-only) shift; cmd_read_only "$@" ;;
+  status)    cmd_status ;;
+  *) echo "usage: aegis-ladder trip|release|hold|window|read-only|status" >&2; exit 2 ;;
+esac
+exit 0
