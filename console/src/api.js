@@ -117,28 +117,28 @@ export function createApi({ pool, config }) {
     return { alerts: rows, page, pageSize: PAGE_SIZE, total, pages: Math.max(1, Math.ceil(total / PAGE_SIZE)) };
   }));
 
-  async function loadDraft(q, alertId) {
+  async function loadDraft(q, alertId, widen = false) {
     const alert = (await q.query('SELECT * FROM aegis.alert WHERE id = $1', [alertId])).rows[0];
     if (!alert) throw new Plain(404, 'That alert is gone.');
     const siblings = (await q.query(
       'SELECT * FROM aegis.alert WHERE detector = $1 AND rule_id = $2 AND id <> $3 ORDER BY at DESC LIMIT 300',
       [alert.detector, alert.rule_id, alert.id])).rows;
-    return { alert, draft: draftLesson(alert, siblings) };
+    return { alert, draft: draftLesson(alert, siblings, new Date(), { widen }) };
   }
 
   router.get('/alerts/:id/draft', route(async (req) => {
     if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) throw new Plain(404, 'That alert is gone.');
-    const { alert, draft } = await loadDraft(pool, req.params.id);
+    const { alert, draft } = await loadDraft(pool, req.params.id, req.query.widen === '1');
     return { alert: { id: alert.id, summary: alert.summary, detector: alert.detector, server: alert.server }, draft };
   }));
 
   router.post('/lessons/from-alert', route(async (req) => {
-    const { alertId, reason, neighborLine, preview } = req.body || {};
+    const { alertId, reason, neighborLine, preview, widen } = req.body || {};
     if (!/^[0-9a-f-]{36}$/i.test(String(alertId))) throw new Plain(404, 'That alert is gone.');
     const bad = reasonProblem(reason);
     if (bad) throw new Plain(400, bad);
     return withTx(pool, async (tx) => {
-      const { alert, draft } = await loadDraft(tx, alertId);
+      const { alert, draft } = await loadDraft(tx, alertId, widen === true);
       if (draft.problem || matchHasAddress(draft.match)) throw new Plain(400, ADDRESS_REFUSAL);
       const table = tableFor(alert.detector);
       let neighbor = draft.neighbor;

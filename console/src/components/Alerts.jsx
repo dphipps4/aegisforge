@@ -4,7 +4,8 @@ import { Shell, useLoad, api, Pill, Btn, Row, Problem, Empty, RunStatus, clock, 
 const STATE = { told: ['red', 'told you'], recorded: ['grey', 'recorded'], blocked: ['blue', 'blocked'] };
 
 function NormalDialog({ alertId, onClose }) {
-  const { data, error } = useLoad(`/alerts/${alertId}/draft`);
+  const [widen, setWiden] = useState(false);
+  const { data, error } = useLoad(`/alerts/${alertId}/draft${widen ? '?widen=1' : ''}`);
   const [reason, setReason] = useState('');
   const [pasted, setPasted] = useState('');
   const [busy, setBusy] = useState(false);
@@ -19,7 +20,7 @@ function NormalDialog({ alertId, onClose }) {
     if (reason.trim().length < 3) { setProblem('Say why this is normal, in a few words. The next person will read it.'); return; }
     setBusy(true);
     try {
-      const out = await api('/lessons/from-alert', { method: 'POST', body: { alertId, reason, neighborLine: pasted, preview: asPreview } });
+      const out = await api('/lessons/from-alert', { method: 'POST', body: { alertId, reason, neighborLine: pasted, preview: asPreview, widen } });
       setPreview(asPreview);
       setFinished(null);
       setRunId(out.run.id);
@@ -36,6 +37,11 @@ function NormalDialog({ alertId, onClose }) {
             <p className="af-sub flush">{data.alert.summary}</p>
             <div className="af-say" data-testid="goes-quiet">{draft.quiet}</div>
             <div className="af-say plain" data-testid="still-alerts">{draft.still}</div>
+            {draft.canWiden && !runId ? (
+              <button type="button" className="af-link-btn left" onClick={() => setWiden(!widen)}>
+                {widen ? 'Only this one file' : 'Make it cover every file in this folder'}
+              </button>
+            ) : null}
             {draft.needsNeighbor ? (
               <label className="af-field">
                 <span>{draft.needsNeighbor}</span>

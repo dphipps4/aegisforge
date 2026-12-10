@@ -153,7 +153,9 @@ export async function createAdmin({ config, pool }) {
     env: { dashboardUrl: config.wazuhDashboardUrl },
   });
 
-  await admin.initialize();
+  // Production bundles the page components once, here. Anywhere else they are bundled now and rebuilt when a file changes.
+  if (config.nodeEnv === 'production') await admin.initialize();
+  else await admin.watch();
   // The sign-in is ours, in front of AdminJS; hand AdminJS the signed-in address as its current admin.
   const router = AdminJSExpress.buildRouter(admin, undefined, undefined);
   const router2 = (await import('express')).default.Router();

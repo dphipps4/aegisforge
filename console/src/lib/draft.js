@@ -45,7 +45,7 @@ export function fieldsOf(alert) {
 }
 
 /** The narrowest match that covers this one alert. */
-export function draftMatch(alert) {
+export function draftMatch(alert, { widen = false } = {}) {
   const f = fieldsOf(alert);
   const drop = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
   if (alert.detector === 'falco') {
@@ -61,7 +61,9 @@ export function draftMatch(alert) {
   const m = { parent_rule: f.parent_rule };
   if (f.file) {
     m.field = 'file';
-    m.pattern = '^' + escapeRegex(f.file) + '$';
+    // Widened: every file in the same folder, so a deploy that rewrites many files is one lesson, not fourteen.
+    const folder = f.file.slice(0, f.file.lastIndexOf('/') + 1);
+    m.pattern = widen && folder.length > 1 ? '^' + escapeRegex(folder) : '^' + escapeRegex(f.file) + '$';
     if (f.changed && f.changed.length) m.changed = '^(?:' + f.changed.map(escapeRegex).join('|') + ')$';
   } else if (f.full_log) {
     m.field = 'full_log';
@@ -149,8 +151,9 @@ export function goesQuiet(alert, match) {
     if (match.status) bits.push(`that answer ${match.status.join(' or ')}`);
     return `This goes quiet: ${bits.join(' ')}. They will never earn a ban.`;
   }
+  const where_ = (match.pattern || '').replace(/^\^|\$$/g, '').replace(/\\(.)/g, '$1');
   const what = match.field === 'file'
-    ? `changes to the file ${match.pattern ? match.pattern.replace(/^\^|\$$/g, '').replace(/\\(.)/g, '$1') : ''}`
+    ? (match.pattern?.endsWith('$') ? `changes to the file ${where_}` : `changes to any file in ${where_}`)
     : 'log lines that read exactly like this one';
   const only = match.changed ? `, when only ${match.changed.replace(/^\^\(\?:|\)\$$|^\^|\$$/g, '').replace(/\\(.)/g, '$1').split('|').join(' or ')} changed` : '';
   return `This goes quiet: ${what}${only}, reported by rule ${match.parent_rule} on ${where}.`;
@@ -189,8 +192,8 @@ export function draftTitle(alert) {
  * Everything the dialog shows and the server stores, from one alert and its recent siblings.
  * `siblings` are earlier alerts of the same detector and rule, newest first or in any order.
  */
-export function draftLesson(alert, siblings = [], now = new Date()) {
-  const match = draftMatch(alert);
+export function draftLesson(alert, siblings = [], now = new Date(), options = {}) {
+  const match = draftMatch(alert, options);
   const { kind, action } = draftKindAndAction(alert);
   const neighbor = pickNeighbor(alert, match, siblings);
   const same = [alert, ...siblings.filter((s) => s.id !== alert.id && s.dedupe_key === alert.dedupe_key)];
@@ -213,6 +216,8 @@ export function draftLesson(alert, siblings = [], now = new Date()) {
     quiet: goesQuiet(alert, match),
     still: stillAlerts(alert, match, neighbor),
     needsNeighbor: neighbor ? null : NEEDS_NEIGHBOR,
+    canWiden: alert.detector === 'wazuh' && !!fieldsOf(alert).file,
+    widened: !!options.widen,
     problem,
   };
 }

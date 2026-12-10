@@ -128,3 +128,5 @@ body.af-plain { margin: 0; background: #fff; font-family: var(--af-font); color:
   .af-bar .af-adv { margin-left: 0; }
   .af-row { flex-wrap: wrap; }
 }
+
+.af-link-btn.left { padding: 0; color: var(--deep); font-weight: 600; text-decoration: none; }

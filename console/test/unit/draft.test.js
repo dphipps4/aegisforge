@@ -138,3 +138,17 @@ test('goesQuiet and stillAlerts handle a match with no fields', () => {
   assert.match(goesQuiet({ detector: 'falco', server: 'web' }, {}), /every event from this rule/);
   assert.match(stillAlerts({ detector: 'falco' }, {}, null), /anything/);
 });
+
+test('wazuh: widening covers every file in the folder, and a content change in the folder still alerts', () => {
+  const ours = wazuhAlert();
+  const m = draftMatch(ours, { widen: true });
+  assert.equal(m.pattern, '^/opt/app/releases/current/');
+  const sibling = wazuhAlert({ id: 'w3' }, { path: '/opt/app/releases/current/b.js' });
+  assert.equal(covers('wazuh', m, sibling), true);
+  const content = wazuhAlert({ id: 'w4', at: at(2) }, { path: '/opt/app/releases/current/b.js', changed_attributes: ['sha256'] });
+  assert.equal(covers('wazuh', m, content), false);
+  const d = draftLesson(ours, [sibling, content], new Date(), { widen: true });
+  assert.match(d.quiet, /changes to any file in \/opt\/app\/releases\/current\/, when only mtime changed/);
+  assert.equal(d.neighbor.alertId, 'w4');
+  assert.equal(d.canWiden, true);
+});

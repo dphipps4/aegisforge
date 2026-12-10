@@ -12,6 +12,7 @@ DELETE FROM alert WHERE raw ->> 'demo' = 'true';
 DELETE FROM drill_result WHERE note LIKE 'demo data%';
 DELETE FROM ladder_event WHERE actor = 'demo-seed';
 DELETE FROM change_log WHERE actor = 'demo-seed';
+DELETE FROM tuning_run WHERE asked_by = 'demo-seed';
 INSERT INTO operator (email, added_by) VALUES ('dev@example.test', 'demo-seed') ON CONFLICT DO NOTHING;
 
 -- A shell opened inside the web container: told you.
@@ -135,3 +136,11 @@ INSERT INTO ladder_event (at, rung, action, actor, detail) VALUES
 UPDATE channel SET last_test_at = now() - interval '2 days', last_test_ok = true WHERE name = 'ntfy';
 UPDATE channel SET enabled = true, last_test_at = now() - interval '2 days', last_test_ok = true WHERE name = 'slack';
 UPDATE channel SET enabled = true, ladder_only = true, last_test_at = now() - interval '2 days', last_test_ok = true WHERE name = 'betterstack';
+
+-- The lessons above were applied an hour ago, all checks passed.
+UPDATE falco_tuning SET updated_at = now() - interval '2 days' WHERE created_by = 'demo-seed';
+UPDATE wazuh_tuning SET updated_at = now() - interval '2 days' WHERE created_by = 'demo-seed';
+UPDATE crowdsec_tuning SET updated_at = now() - interval '2 days' WHERE created_by = 'demo-seed';
+INSERT INTO tuning_run (state, asked_by, asked_at, started_at, finished_at, checks) VALUES
+ ('installed', 'demo-seed', now() - interval '65 minutes', now() - interval '64 minutes', now() - interval '60 minutes',
+  '[{"name": "demo: Falco loads the rules", "ok": true, "detail": "no warnings"}, {"name": "demo: every example behaves", "ok": true, "detail": "6 of 6"}]');
