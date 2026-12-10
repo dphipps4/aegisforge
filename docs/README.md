@@ -30,7 +30,7 @@ Read them in this order the first time. Each is written to be followed cold.
 
 13. [Configuration](configuration.md): every setting, where it lives, its default.
 14. [Behavior](behavior.md): what the system does in each situation, including when a part of it is down.
-15. [Roadmap](roadmap.md): Hetzner, then Amazon, then Kubernetes.
+15. [Roadmap](roadmap.md): Hetzner, then AWS, then Kubernetes on AWS, Google Cloud and Azure.
 
 ## Words used throughout
 

@@ -6,7 +6,7 @@
 <title>AegisForge: attacks contained in seconds, recovery proven every month</title>
 <meta name="description" content="Open-source intrusion detection, automatic response and disaster recovery for companies that run servers and have no security team.">
 <link rel="icon" type="image/svg+xml" href="/logo.svg">
-<link rel="stylesheet" href="/site.css">
+<link rel="stylesheet" href="/site.css?v=20261210">
 </head>
 <body>
 
@@ -15,6 +15,7 @@
   <nav aria-label="Sections">
     <a href="#demo">How it works</a>
     <a href="#ladder">The ladder</a>
+    <a href="#alerts">Slack alerts</a>
     <a href="#quiet">Quiet by design</a>
     <a href="#install">Install</a>
     <a href="#roadmap">Roadmap</a>
@@ -30,7 +31,7 @@
   <div class="hero-copy">
     <p class="eyebrow">Open-source intrusion response</p>
     <h1>Attacks contained in seconds.<br>Recovery proven every month.</h1>
-    <p class="lede">Detection, automatic response and disaster recovery for companies that run servers and have no security team. Three proven engines, one calm console, and nothing to tune by hand.</p>
+    <p class="lede">Detection, automatic response and disaster recovery for companies that run servers and have no security team. Three proven engines, one calm console, alerts in Slack, and nothing to tune by hand.</p>
     <p class="cta">
       <a class="btn" href="#install">Install it</a>
       <a class="btn ghost" href="#demo">Watch it work</a>
@@ -68,7 +69,7 @@
         <div class="row" data-step><span class="pill blue">blocked</span><div><b>An address tried 60 passwords on the sign-in page</b><span>At the door · banned for 4 hours</span></div></div>
         <div class="row" data-step><span class="pill blue">blocked</span><div><b>A scanner asked for 212 pages that do not exist</b><span>At the door · banned for a week, third visit</span></div></div>
         <div class="row" data-step><span class="pill grey">recorded</span><div><b>A deploy rewrote 14 files with the same content</b><span>Files and sign-ins · normal, nobody told</span></div></div>
-        <div class="row hot" data-step><span class="pill red">told you</span><div><b>A shell was opened inside the web container</b><span>Inside the servers · someone at a keyboard, not a script</span></div></div>
+        <div class="row hot" data-step><span class="pill red">told you</span><div><b>A shell was opened inside the web container</b><span>Inside the servers · someone at a keyboard, not a script · posted to #security in Slack</span></div></div>
       </div>
     </div>
 
@@ -112,7 +113,17 @@
           <div class="rung wait"><b>3 Rotate</b><span>asks you first</span></div>
           <div class="rung wait"><b>4 Fail over</b><span>asks you first</span></div>
         </div>
-        <p class="chips" data-step><span>phone push</span><span>Slack</span><span>phone call</span></p>
+        <div class="slack" data-step>
+          <p class="slack-head"><b># security</b><span>Slack</span></p>
+          <div class="slack-msg">
+            <i class="slack-mark"></i>
+            <div>
+              <p class="slack-from"><b>AegisForge</b><em>via Better Stack</em><time>3:07 AM</time></p>
+              <p class="slack-text"><strong>Contained on the data server in 3 seconds.</strong> A key file changed. Block and Read-only are on, evidence is saved, and your site is up. Releases itself at 3:37 unless someone holds it.</p>
+              <p class="slack-also">Also sent: a phone call and a phone push.</p>
+            </div>
+          </div>
+        </div>
         <p class="result" data-step><b>Contained in 3 seconds.</b> Your site is still up. Releases itself in 30 minutes unless you hold it.</p>
       </div>
     </div>
@@ -205,7 +216,7 @@ alert channels ............... tested
     <div class="col">
       <h5><em>03</em> Act</h5>
       <div class="chip"><b>The ladder</b><span>Block, read-only, rotate, fail over</span></div>
-      <div class="chip"><b>Tell you</b><span>Phone push, Slack, a phone call. Each works alone.</span></div>
+      <div class="chip"><b>Tell you</b><span>Slack, a phone call, a push to your phone. Each works alone.</span></div>
       <div class="chip"><b>Prove it</b><span>A timed recovery drill every month</span></div>
     </div>
   </div>
@@ -227,6 +238,29 @@ alert channels ............... tested
     <li><b>Bounded.</b> A response holds for at most 30 minutes by itself. Longer takes a person.</li>
     <li><b>No passwords to steal.</b> People and programs sign in with roles through OpenID Connect and Vault. That is what makes rotating everything possible.</li>
   </ul>
+</section>
+
+<!-- ─────────────────────────────── where it reaches you ─────────────────────────────── -->
+<section class="band" id="alerts">
+  <p class="eyebrow">Alerts</p>
+  <h2>It finds you in Slack, on your phone, or both.</h2>
+  <p class="lede narrow">Each channel works by itself. If one is down, the others still deliver.</p>
+  <div class="reach">
+    <article class="lead">
+      <h4>Slack</h4>
+      <p>Every alert that matters lands in the channel your team already reads, with what happened and what was done about it. On Fridays, a short summary of the week.</p>
+      <p class="how">Through Better Stack's Slack connection, or straight from AegisForge with a webhook. No Better Stack account is needed for Slack.</p>
+    </article>
+    <article>
+      <h4>A phone call</h4>
+      <p>When the ladder trips, Better Stack calls you. It also watches your site from outside, and notices a backup that silently stopped.</p>
+    </article>
+    <article>
+      <h4>A push to your phone</h4>
+      <p>Through ntfy, running on your own server. Nothing leaves your network to deliver it.</p>
+    </article>
+  </div>
+  <p class="center"><a class="link" href="https://github.com/dphipps4/aegisforge/blob/main/docs/channels.md">Setting up each channel →</a></p>
 </section>
 
 <!-- ─────────────────────────────── quiet by design ─────────────────────────────── -->
@@ -264,10 +298,10 @@ alert channels ............... tested
   <p class="eyebrow">Roadmap</p>
   <h2>One product, one cloud at a time.</h2>
   <div class="road">
-    <article class="now"><span class="pill ok">building now</span><h4>Version 1</h4><p><b>Hetzner.</b> Three servers, the full ladder, the console, the monthly drill.</p></article>
-    <article><span class="pill grey">next</span><h4>Version 2</h4><p><b>Amazon Web Services.</b> The same product on virtual servers, with Amazon's key service holding the keys.</p></article>
-    <article><span class="pill grey">then</span><h4>Version 3</h4><p><b>Kubernetes on Amazon.</b> Managed clusters, with detection inside every node.</p></article>
-    <article><span class="pill grey">later</span><h4>Version 4</h4><p><b>A second Kubernetes home.</b> Chosen by what the people using it ask for.</p></article>
+    <article class="now"><span class="pill ok">building now</span><h4>Version 1</h4><p><b>Hetzner.</b> Three servers running Docker Compose, with HashiCorp Vault holding the keys. The full ladder, the console, the monthly drill.</p></article>
+    <article><span class="pill grey">next</span><h4>Version 2</h4><p><b>Amazon Web Services.</b> The same product on EC2 or ECS, with <a href="https://aws.amazon.com/kms/" rel="noopener">AWS Key Management Service</a> (KMS) holding the keys.</p></article>
+    <article><span class="pill grey">then</span><h4>Version 3</h4><p><b>Kubernetes on AWS.</b> Amazon calls it EKS. Managed clusters, with detection inside every node.</p></article>
+    <article><span class="pill grey">later</span><h4>Version 4</h4><p><b>Kubernetes on Google Cloud and Azure.</b> The same charts on GKE and AKS.</p></article>
   </div>
   <p class="center"><a class="link" href="https://github.com/dphipps4/aegisforge/blob/main/docs/roadmap.md">The full roadmap →</a> &nbsp; <a class="link" href="https://github.com/dphipps4/aegisforge/issues">Tell us what you need →</a></p>
 </section>
@@ -318,7 +352,7 @@ alert channels ............... tested
   <a href="https://github.com/dphipps4/aegisforge/blob/main/SECURITY.md">Report a flaw</a>
 </footer>
 
-<script src="/scene.js"></script>
-<script src="/site.js"></script>
+<script src="/scene.js?v=20261210"></script>
+<script src="/site.js?v=20261210"></script>
 </body>
 </html>
