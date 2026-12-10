@@ -28,3 +28,12 @@ Start with [docs/README.md](docs/README.md).
 
 Bugs and requests: [open an issue](../../issues). Changes: fork, then open a pull request; see
 [CONTRIBUTING.md](CONTRIBUTING.md). To report a vulnerability privately, see [SECURITY.md](SECURITY.md).
+
+## License
+
+AegisForge is free software under the [GNU Affero General Public License, version 3](LICENSE).
+You may use it, change it and run it for any purpose. If you offer a changed version to others,
+including as a service over a network, you must publish your changes under the same license.
+
+A commercial license is available for companies that cannot accept those terms, and a hosted and
+supported offering is planned. Write to us through [aegisforge.dev](https://aegisforge.dev).
