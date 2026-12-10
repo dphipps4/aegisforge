@@ -1,0 +1,183 @@
+# The WEB server: the only one the internet can reach, and only on ports 80 and 443. It holds no
+# data, so losing it costs a rebuild and nothing else.
+#
+#   nginx           TLS, the two names (the demonstration product and the console), scanner paths
+#                   answered with 404, a log format CrowdSec's nginx parser reads
+#   demo            the demonstration product: a public notes board
+#   console         the console (AdminJS): writes rows in the aegis schema and nothing else
+#   Falco           every program that starts in every container here, forwarded to intake
+#   falcosidekick   Falco's forwarder: posts each event to alert intake on the security server
+#   crowdsec-agent  reads this server's nginx and sign-in logs, reports to the engine on security
+#
+# The host also runs the Wazuh agent, the CrowdSec firewall bouncer and the web-bans unit
+# (deploy/install/agent.sh web).
+#
+# Run it with:   docker compose -f deploy/compose/web.yml --env-file /etc/aegisforge/web.env up -d
+#
+# nginx's 80 and 443 are the ONE place in these three compose files that is published on every
+# address, because that is its job. Everything else stays on the compose network.
+
+name: aegis-web
+
+x-secrets-env: &secrets-env
+  - path: /run/aegisforge/web.env
+    required: false
+
+services:
+  nginx:
+    image: nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
+    container_name: aegis-nginx
+    restart: unless-stopped
+    mem_limit: 128m
+    environment:
+      # The image renders /etc/nginx/templates/*.template with ONLY these variables, so nginx's own
+      # $variables are left alone.
+      NGINX_ENVSUBST_FILTER: "^(DEMO|CONSOLE)_"
+      DEMO_SERVER_NAME: ${DEMO_SERVER_NAME:?set DEMO_SERVER_NAME}
+      CONSOLE_SERVER_NAME: ${CONSOLE_SERVER_NAME:?set CONSOLE_SERVER_NAME}
+    ports:
+      - "0.0.0.0:80:80"
+      - "0.0.0.0:443:443"
+    volumes:
+      - ../config/nginx/templates:/etc/nginx/templates:ro
+      # TLS: fullchain.pem and privkey.pem for both names (one certificate with two names, or a wildcard).
+      - /etc/aegisforge/tls/web:/etc/nginx/tls:ro
+      - /var/www/acme:/var/www/acme:ro
+      # The access and error logs as real files, for CrowdSec's agent. The official image links them
+      # to standard output otherwise.
+      - /var/log/aegisforge/nginx:/var/log/nginx
+    depends_on:
+      - demo
+      - console
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O- --no-check-certificate https://127.0.0.1/nginx-health -H 'Host: ${DEMO_SERVER_NAME}' | grep -q ok"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  demo:
+    image: ${AEGIS_IMAGE_DEMO:-aegis-demo:local}
+    build:
+      context: ../../demo
+    container_name: aegis-demo
+    restart: unless-stopped
+    mem_limit: 128m
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      PORT: "8080"
+      DB_HOST: ${DATA_PRIVATE_IP:?set DATA_PRIVATE_IP}
+      DB_PORT: "5432"
+      DB_NAME: ${POSTGRES_DB:-app}
+      DB_SSLMODE: verify-ca
+      DB_SSLROOTCERT: /etc/aegisforge/tls/ca.crt
+      # The product's password comes from Vault, at start, exactly as docs/add-to-your-product.md
+      # describes: role_id and secret_id under /run/aegisforge/vault/svc_app/, an AppRole login, then
+      # database/static-creds/svc_app. No password is in this file.
+      VAULT_ADDR: https://${SECURITY_PRIVATE_IP:?set SECURITY_PRIVATE_IP}:8200
+      VAULT_CACERT: /etc/aegisforge/tls/ca.crt
+      VAULT_DB_ROLE: svc_app
+      VAULT_CREDENTIAL_DIR: /run/aegisforge/vault/svc_app
+    volumes:
+      - /run/aegisforge/vault/svc_app:/run/aegisforge/vault/svc_app:ro
+      - /etc/aegisforge/tls/ca.crt:/etc/aegisforge/tls/ca.crt:ro
+    tmpfs:
+      - /tmp
+
+  console:
+    image: ${AEGIS_IMAGE_CONSOLE:-aegis-console:local}
+    build:
+      context: ../../console
+    container_name: aegis-console
+    restart: unless-stopped
+    mem_limit: 384m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # Google sign-in settings and the session secret arrive in memory from /run/aegisforge/web.env.
+    env_file: *secrets-env
+    environment:
+      PORT: "3000"
+      DB_HOST: ${DATA_PRIVATE_IP}
+      DB_PORT: "5432"
+      DB_NAME: ${POSTGRES_DB:-app}
+      DB_SSLMODE: verify-ca
+      DB_SSLROOTCERT: /etc/aegisforge/tls/ca.crt
+      VAULT_ADDR: https://${SECURITY_PRIVATE_IP}:8200
+      VAULT_CACERT: /etc/aegisforge/tls/ca.crt
+      VAULT_DB_ROLE: svc_console
+      VAULT_CREDENTIAL_DIR: /run/aegisforge/vault/svc_console
+      PUBLIC_URL: https://${CONSOLE_SERVER_NAME}
+      GOOGLE_ALLOWED_DOMAIN: ${GOOGLE_ALLOWED_DOMAIN:-}
+    volumes:
+      - /run/aegisforge/vault/svc_console:/run/aegisforge/vault/svc_console:ro
+      - /etc/aegisforge/tls/ca.crt:/etc/aegisforge/tls/ca.crt:ro
+
+  falco:
+    # 512m, MEASURED: on one kernel an older Falco was killed by the memory cap at every limit from
+    # 256m to 2g, because its probe was incompatible with the kernel, which no limit fixes. 0.45.2
+    # opens the probe on current kernels and settles near 60 MiB, so 512m is about eight times the
+    # steady state.
+    mem_limit: 512m
+    image: falcosecurity/falco:0.45.2@sha256:1562a643953f938e02f47319b5214d93a235f11f646d60e9b8a516fd5a64698e
+    container_name: aegis-falco
+    restart: unless-stopped
+    privileged: true
+    command: ["/usr/bin/falco", "-o", "engine.kind=modern_ebpf", "-o", "json_output=true", "-o", "http_output.enabled=true", "-o", "http_output.url=http://falcosidekick:2801"]
+    volumes:
+      - /var/run/docker.sock:/host/var/run/docker.sock:ro
+      - /proc:/host/proc:ro
+      - /etc:/host/etc:ro
+      # Lessons rendered for Falco by the tuning script on the security server, loaded after the stock
+      # rules. A MOUNT, not a copy into the container, because a recreate would silently restore
+      # every false alarm the lessons had quieted.
+      - /etc/aegisforge/falco/rules.d:/etc/falco/rules.d:ro
+
+  falcosidekick:
+    mem_limit: 128m
+    image: falcosecurity/falcosidekick:2.31.1@sha256:fc0b4b7e4741011018dbd8e1f5311363902e7ca26a601c59efee4ca400b61000
+    container_name: aegis-falcosidekick
+    restart: unless-stopped
+    # The token is read from a file in memory and put into the request header at start, so it is
+    # never in this file or in the container's environment listing. Without it falcosidekick still
+    # starts (a missing token must not silence Falco's other outputs) and says so. The file is a
+    # copy owned by the image's own user (uid 1234), staged by the installer.
+    entrypoint: ["sh", "-c", "t=$$(cat /run/aegisforge/intake-token 2>/dev/null); if [ -n \"$$t\" ]; then export WEBHOOK_CUSTOMHEADERS=\"Authorization:Bearer $$t\"; else echo 'falcosidekick: no intake token at /run/aegisforge/intake-token; starting without it, alerts will not reach intake' >&2; fi; exec ./falcosidekick"]
+    working_dir: /app
+    environment:
+      WEBHOOK_ADDRESS: http://${SECURITY_PRIVATE_IP}:${INTAKE_PORT:-8480}/v1/falco
+      WEBHOOK_MINIMUMPRIORITY: "warning"
+    volumes:
+      - /run/aegisforge/falcosidekick:/run/aegisforge:ro
+
+  crowdsec-agent:
+    mem_limit: 256m
+    image: crowdsecurity/crowdsec:v1.8.1@sha256:0f2523fa61ef507f15d953045cface490cc880670c62f2755ced17524107f71a
+    container_name: aegis-crowdsec-agent
+    restart: unless-stopped
+    # Its machine password for the engine arrives in memory from /run/aegisforge/web.env.
+    env_file: *secrets-env
+    environment:
+      COLLECTIONS: "crowdsecurity/sshd crowdsecurity/nginx crowdsecurity/linux"
+      # A log processor only: it parses this server's logs and forwards signals to the engine on the
+      # security server. Bans are ENFORCED by the firewall bouncer on the host (and the web-bans
+      # unit, which makes them reach this server's containers' ports).
+      DISABLE_LOCAL_API: "true"
+      AGENT_USERNAME: "web-agent"
+      LOCAL_API_URL: http://${SECURITY_PRIVATE_IP}:8080
+    volumes:
+      # The container REFUSES TO START without this and says exactly that. It is where the hub's
+      # parsers and scenarios keep their data files.
+      - /var/lib/aegisforge/crowdsec-agent/data:/var/lib/crowdsec/data
+      - /var/lib/aegisforge/crowdsec-agent/etc:/etc/crowdsec_persist
+      - ../config/crowdsec/acquis-web.yaml:/etc/crowdsec/acquis.yaml:ro
+      - /var/log:/var/log/host:ro
+      - /var/log/aegisforge/nginx:/var/log/nginx-host:ro
+      # Lessons rendered for CrowdSec by the tuning script: request paths software calls by itself
+      # must never earn a ban, and the trusted address lists.
+      - /etc/aegisforge/crowdsec/parsers:/etc/crowdsec/parsers/s02-enrich/aegis:ro
+      - /etc/aegisforge/crowdsec/scenarios:/etc/crowdsec/scenarios/aegis:ro

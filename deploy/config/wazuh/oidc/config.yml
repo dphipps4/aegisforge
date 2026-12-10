@@ -1,0 +1,43 @@
+---
+# The indexer's security `config` (its authentication domains) for Google sign-in. Applied once with
+# the indexer's securityadmin tool (`-t config`) after the indexer is up.
+#
+# Two domains. Basic comes first (the indexer requires it) and does not challenge, so the browser
+# shows the login page with the Google button and the `admin` form, not a dialog. Google's ID token
+# carries no roles, so the user is the token's `email`, and the role comes from rolesmapping.json,
+# which `aegis render` writes from the list of allowed addresses in your settings. Any other Google
+# account signs in to a user with no role and sees nothing.
+_meta:
+  type: "config"
+  config_version: 2
+
+config:
+  dynamic:
+    http:
+      anonymous_auth_enabled: false
+      xff:
+        enabled: false
+    authc:
+      basic_internal_auth_domain:
+        description: "Authenticate via HTTP Basic against the internal users database"
+        http_enabled: true
+        transport_enabled: true
+        order: 0
+        http_authenticator:
+          type: "basic"
+          challenge: false
+        authentication_backend:
+          type: "intern"
+      openid_auth_domain:
+        description: "Authenticate via Google OpenID Connect"
+        http_enabled: true
+        transport_enabled: true
+        order: 1
+        http_authenticator:
+          type: "openid"
+          challenge: false
+          config:
+            subject_key: "email"
+            openid_connect_url: "https://accounts.google.com/.well-known/openid-configuration"
+        authentication_backend:
+          type: "noop"

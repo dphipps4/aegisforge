@@ -1,0 +1,124 @@
+# The web server's nginx. The official image renders this file with the environment variables named
+# in NGINX_ENVSUBST_FILTER (see deploy/compose/web.yml) and nothing else, so nginx's own $variables
+# are left alone. Two names are served: the demonstration product and the console.
+
+# THE LOG FORMAT CROWDSEC'S NGINX PARSER READS. It parses the "combined" shape: address, user, time,
+# request, status, bytes, referrer, then user agent, in that order.
+#   * The query string is never logged. Tokens ride in query strings, and these logs are read by
+#     people and shipped to places. $uri is the path only.
+#   * The referrer can carry a query string too, so it is not logged either, but its SLOT must stay
+#     (a constant "-"): without the slot the parser reads none of the lines.
+log_format aegis '$remote_addr - $remote_user [$time_local] '
+                 '"$request_method $uri $server_protocol" $status $body_bytes_sent '
+                 '"-" "$http_user_agent" rt=$request_time';
+access_log /var/log/nginx/access.log aegis;
+
+# Resolve the upstream names through Docker's own DNS, so a container that restarts under a new
+# address is found again.
+resolver 127.0.0.11 valid=10s;
+
+ssl_session_cache   shared:SSL:10m;
+ssl_session_timeout 1d;
+# A ticket key that is never rotated would undo forward secrecy.
+ssl_session_tickets off;
+ssl_protocols       TLSv1.2 TLSv1.3;
+
+# Scanner paths, answered here and never proxied. Internet scanners hunt software you do not run:
+# PHP test harnesses, Apache path traversal, WordPress, exposed .env and .git files, mail servers.
+# None of these paths exists here, so the product never needs to see one. It is 404, not 444 on
+# purpose: CrowdSec reads this log and its probing scenarios COUNT 404s, so the sender is still
+# banned. (A dropped connection would leave nothing for it to count.)
+map $uri $aegis_scanner_path {
+    default 0;
+    "~*(?:\.(?:php[0-9]?|phtml|asp|aspx|jsp|jspx|cgi|env|git|svn|htaccess|htpasswd|DS_Store)(?:$|/))" 1;
+    "~*(?:/\.(?:git|env|aws|ssh|svn|vscode|idea)(?:/|$))" 1;
+    "~*(?:^/(?:wp-|wordpress|vendor/phpunit|cgi-bin|phpmyadmin|pma/|actuator|solr|owa/|ecp/|autodiscover|boaform|HNAP1|server-status|xmlrpc|manager/html|_ignition|telescope|debug/default))" 1;
+}
+
+# A request for a name we do not serve (an address scan, a stale DNS record) gets a bare 404 over
+# plain HTTP, and a closed connection over TLS, so the certificate is not shown to a scanner.
+server {
+    listen 80 default_server;
+    server_name _;
+    return 404;
+}
+
+server {
+    listen 443 ssl default_server;
+    server_name _;
+    ssl_certificate     /etc/nginx/tls/fullchain.pem;
+    ssl_certificate_key /etc/nginx/tls/privkey.pem;
+    ssl_reject_handshake on;
+}
+
+server {
+    listen 80;
+    server_name ${DEMO_SERVER_NAME} ${CONSOLE_SERVER_NAME};
+    # ACME's HTTP challenge, if you obtain certificates that way.
+    location /.well-known/acme-challenge/ {
+        root /var/www/acme;
+    }
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+# The demonstration product: a public notes board.
+server {
+    listen 443 ssl;
+    server_name ${DEMO_SERVER_NAME};
+    ssl_certificate     /etc/nginx/tls/fullchain.pem;
+    ssl_certificate_key /etc/nginx/tls/privkey.pem;
+
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "no-referrer" always;
+
+    if ($aegis_scanner_path) {
+        return 404;
+    }
+
+    location = /nginx-health {
+        access_log off;
+        return 200 "ok\n";
+    }
+
+    location / {
+        set $demo_upstream http://demo:8080;
+        proxy_pass $demo_upstream;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        # Small bodies only: a note is a few hundred characters.
+        client_max_body_size 16k;
+        proxy_read_timeout 15s;
+    }
+}
+
+# The console: Google sign-in is done by the console itself.
+server {
+    listen 443 ssl;
+    server_name ${CONSOLE_SERVER_NAME};
+    ssl_certificate     /etc/nginx/tls/fullchain.pem;
+    ssl_certificate_key /etc/nginx/tls/privkey.pem;
+
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "no-referrer" always;
+
+    if ($aegis_scanner_path) {
+        return 404;
+    }
+
+    location / {
+        set $console_upstream http://console:3000;
+        proxy_pass $console_upstream;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_http_version 1.1;
+        proxy_read_timeout 60s;
+    }
+}

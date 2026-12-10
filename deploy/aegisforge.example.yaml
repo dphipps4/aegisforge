@@ -1,0 +1,50 @@
+# Your NON-SECRET settings. Copy to aegisforge.yaml (which is not committed), edit, then run
+#   ./aegis render
+# Secrets (the cloud token, the administration key, Google client secrets, the Better Stack token and
+# the Slack webhook) are NOT here: `aegis setup` keeps them in an encrypted file on your machine.
+#
+# Every address below is a documented example. Domains use example.com.
+
+domain: example.com
+existing_product: false          # true: you already run a product, and only the security server is made
+
+network:
+  range: 10.0.0.0/16
+  web: 10.0.1.10
+  data: 10.0.1.20
+  security: 10.0.1.30
+
+admin:
+  interface: tailscale0           # the administration network's interface (a WireGuard one works too)
+  security_address: 100.64.0.30   # the security server's address on that network
+  dashboard_url: https://security.example.com
+
+names:
+  demo: demo.example.com
+  console: console.example.com
+  ntfy_url: https://ntfy.example.com
+
+sign_in:
+  allowed_domain: example.com
+  allowed_emails:
+    - you@example.com
+
+database:
+  name: app
+  product_login: svc_app
+
+backups:
+  host: backups.example.com
+  user: aegis-backups
+  port: 23
+  fingerprint: 0000000000000000000000000000000000000000000000000000000000000000
+  path: /home/aegis-backups
+
+ladder:
+  release_minutes: 30             # 1 to 30; 30 is a ceiling in the code
+  rung2_mode: automatic           # automatic or ask
+  evidence_remote:                # an rsync destination offsite, for the evidence the ladder saves
+
+release:
+  repo_owner: your-github-account
+  repo_name: aegisforge

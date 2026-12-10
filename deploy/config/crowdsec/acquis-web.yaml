@@ -1,0 +1,13 @@
+# CrowdSec acquisition on the web server. The host's logs are mounted read-only at /var/log/host and
+# nginx's at /var/log/nginx-host (the same files nginx writes with the "aegis" log format).
+filenames:
+  - /var/log/host/auth.log
+  - /var/log/host/syslog
+labels:
+  type: syslog
+---
+filenames:
+  - /var/log/nginx-host/access.log
+  - /var/log/nginx-host/error.log
+labels:
+  type: nginx

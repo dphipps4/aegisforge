@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# aegis: the AegisForge command. A small dispatcher; each command is a script under deploy/cli/.
+#
+# Works today, with no server:   help  setup  check  render
+# Arrives with the servers:      everything else listed by `aegis help`. Each prints one honest line
+#                                saying what it will do, and exits 3.
+#
+# Exit codes: 0 done, 1 failed, 2 unknown command or bad usage, 3 planned (not built yet).
+set -euo pipefail
+
+# Resolve the repository root even when this file is reached through a symbolic link.
+src=${BASH_SOURCE[0]}
+while [ -L "$src" ]; do
+  dir=$(cd "$(dirname "$src")" && pwd)
+  src=$(readlink "$src")
+  [[ $src == /* ]] || src=$dir/$src
+done
+root=$(cd "$(dirname "$src")" && pwd)
+cli=$root/deploy/cli
+export AEGIS_ROOT_DIR=$root
+
+usage() {
+  cat <<'USAGE'
+usage: aegis COMMAND [ARGUMENTS]
+
+Works now, with no server:
+  help                          this text
+  setup                         ask six questions; keep the answers in an encrypted file on this machine
+  check                         are the tools installed, and which versions
+  render [--settings FILE] [--out DIR]
+                                write the compose env files and ladder.conf from aegisforge.yaml
+
+Arrive with the servers (each prints what it will do and exits 3):
+  up                            create the servers and start everything
+  agent install ROLE            install the agents on web, data or security
+  servers add ROLE ADDRESS      tell AegisForge about a server of your own
+  operators add EMAIL           allow a person to sign in
+  ladder release|hold|rotate|failover|window MINUTES|status
+                                act on the response ladder
+  drill block|read-only|rotate|recovery
+                                prove a rung for real, and record the result
+  vault adopt-role LOGIN        let Vault own a database login's password
+  product set-login LOGIN       name your product's database login
+  product set-service UNIT      name the service restarted after a rotation
+  run-with-db-creds -- COMMAND  run COMMAND with a database password from Vault
+  setup sign-in                 connect Google sign-in to Vault, the dashboard and the console
+USAGE
+}
+
+planned() { exec "$cli/$1" "${@:2}"; }
+
+unknown() {
+  printf 'aegis: unknown command: %s\n\n' "$*" >&2
+  usage >&2
+  exit 2
+}
+
+[ $# -gt 0 ] || { usage; exit 0; }
+command=$1; shift
+
+case "$command" in
+  help|-h|--help) usage ;;
+  setup)
+    if [ "${1:-}" = sign-in ]; then planned setup-sign-in.sh
+    elif [ $# -eq 0 ]; then exec "$cli/setup.sh"
+    else unknown setup "$@"; fi ;;
+  check)  exec "$cli/check.sh" "$@" ;;
+  render) exec "$cli/render.sh" "$@" ;;
+  up)     planned up.sh "$@" ;;
+  agent)    [ "${1:-}" = install ] || unknown agent "$@";    shift; planned agent-install.sh "$@" ;;
+  servers)  [ "${1:-}" = add ]     || unknown servers "$@";  shift; planned servers-add.sh "$@" ;;
+  operators)[ "${1:-}" = add ]     || unknown operators "$@"; shift; planned operators-add.sh "$@" ;;
+  ladder)
+    case "${1:-}" in release|hold|rotate|failover|window|status) planned ladder.sh "$@" ;; *) unknown ladder "$@" ;; esac ;;
+  drill)
+    case "${1:-}" in block|read-only|rotate|recovery) planned drill.sh "$@" ;; *) unknown drill "$@" ;; esac ;;
+  vault)    [ "${1:-}" = adopt-role ] || unknown vault "$@"; shift; planned vault-adopt-role.sh "$@" ;;
+  product)
+    case "${1:-}" in
+      set-login)   shift; planned product-set-login.sh "$@" ;;
+      set-service) shift; planned product-set-service.sh "$@" ;;
+      *) unknown product "$@" ;;
+    esac ;;
+  run-with-db-creds) planned run-with-db-creds.sh "$@" ;;
+  *) unknown "$command" "$@" ;;
+esac

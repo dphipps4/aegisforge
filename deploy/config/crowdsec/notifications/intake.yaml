@@ -1,0 +1,17 @@
+# CrowdSec to intake: every decision, as the JSON CrowdSec makes, to POST /v1/crowdsec.
+#
+# The token is NOT in this file. CrowdSec expands ${NAME} from the container's environment, which
+# compose fills from /run/aegisforge/security.env (memory only). With no token, intake answers 503
+# and the bans are simply not recorded as alerts; the bouncers still block.
+type: http
+name: aegis_intake
+log_level: info
+format: |
+  {{ . | toJson }}
+url: http://aegis-intake:8480/v1/crowdsec
+method: POST
+headers:
+  Content-Type: application/json
+  Authorization: "Bearer ${AEGIS_INTAKE_TOKEN}"
+skip_tls_verify: false
+timeout: 10s

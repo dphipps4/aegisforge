@@ -1,0 +1,17 @@
+[Unit]
+Description=AegisForge: CrowdSec bans reach the website (DOCKER-USER rules for ports 80 and 443)
+# PartOf and After the bouncer: systemd stops this unit (which releases the rules) BEFORE the bouncer
+# stops, and starts it AFTER the bouncer is up. A ban set that a rule uses cannot be destroyed, so
+# the order is the whole point. See /usr/local/sbin/aegis-web-bans.
+PartOf=crowdsec-firewall-bouncer.service
+After=crowdsec-firewall-bouncer.service docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/aegis-web-bans apply
+ExecStop=/usr/local/sbin/aegis-web-bans release
+
+[Install]
+WantedBy=multi-user.target

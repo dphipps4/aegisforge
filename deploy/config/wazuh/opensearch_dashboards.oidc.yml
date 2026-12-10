@@ -1,0 +1,40 @@
+# The dashboard's settings with Google sign-in. Identical to opensearch_dashboards.yml plus the
+# sign-in block at the bottom, so switching changes how people sign in and nothing else. Compose
+# selects the file through DASHBOARD_CONFIG.
+#
+# The client id and secret are NOT here. ${NAME} is replaced from the container's environment, which
+# compose fills from /run/aegisforge/security.env (memory only). See docs/google-sign-in.md.
+server.host: 0.0.0.0
+server.port: 5601
+opensearch.hosts: https://wazuh.indexer:9200
+opensearch.ssl.verificationMode: certificate
+opensearch.requestHeadersWhitelist: ["securitytenant","Authorization"]
+opensearch_security.multitenancy.enabled: false
+opensearch_security.readonly_mode.roles: ["kibana_read_only"]
+server.ssl.enabled: true
+server.ssl.key: "/usr/share/wazuh-dashboard/certs/wazuh-dashboard-key.pem"
+server.ssl.certificate: "/usr/share/wazuh-dashboard/certs/wazuh-dashboard.pem"
+opensearch.ssl.certificateAuthorities: ["/usr/share/wazuh-dashboard/certs/root-ca.pem"]
+uiSettings.overrides.defaultRoute: /app/wz-home
+# Session expiration settings
+opensearch_security.cookie.ttl: 900000
+opensearch_security.session.ttl: 900000
+opensearch_security.session.keepalive: true
+
+# Sign in with Google.
+# Basic auth must stay in the list (the indexer requires it): it is the break-glass `admin`.
+opensearch_security.auth.type: ["basicauth", "openid"]
+opensearch_security.auth.multiple_auth_enabled: true
+opensearch_security.openid.connect_url: "https://accounts.google.com/.well-known/openid-configuration"
+opensearch_security.openid.client_id: "${WAZUH_OIDC_CLIENT_ID}"
+opensearch_security.openid.client_secret: "${WAZUH_OIDC_CLIENT_SECRET}"
+# The plugin's default also asks for address and phone, which Google does not offer.
+opensearch_security.openid.scope: "openid email profile"
+# Google refuses a redirect to a numeric address, so the dashboard is reached at a name on the
+# administration network (for example through `tailscale serve`). The callback is
+# <this>/auth/openid/login. Set WAZUH_OIDC_BASE_URL in your settings.
+opensearch_security.openid.base_redirect_url: "${WAZUH_OIDC_BASE_URL}"
+# Google publishes no sign-out address, so sign-out returns to the dashboard's own page.
+opensearch_security.openid.logout_url: "${WAZUH_OIDC_BASE_URL}/app/login"
+opensearch_security.openid.verify_hostnames: true
+opensearch_security.ui.openid.login.buttonname: "Sign in with Google"
