@@ -19,7 +19,7 @@ jobs:
           pip install pytest
           # Each part lists its own needs beside its code.
           for file in */requirements.txt; do
-            [ -f "$file" ] && pip install -r "$file"
+            if [ -f "$file" ]; then pip install -r "$file"; fi
           done
       - name: Cleanliness check
         env:
