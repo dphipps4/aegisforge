@@ -17,11 +17,11 @@
 
   function countUp(node, to, ms, format) {
     var start = performance.now();
-    (function frame(now) {
-      var t = Math.max(0, Math.min(1, (now - start) / ms)), eased = 1 - Math.pow(1 - t, 3);
+    (function frame() {
+      var t = Math.max(0, Math.min(1, (performance.now() - start) / ms)), eased = 1 - Math.pow(1 - t, 3);
       node.textContent = format(to * eased);
       if (t < 1 && node.isConnected) requestAnimationFrame(frame);
-    })(start);
+    })();
   }
   var whole = function (v) { return Math.round(v).toLocaleString("en-US"); };
   var tenths = function (v) { return v.toFixed(1); };

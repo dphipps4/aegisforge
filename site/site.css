@@ -58,7 +58,7 @@ h2{font-size:clamp(28px,4vw,46px);line-height:1.1;letter-spacing:-.035em;text-al
 .wnav i{font-style:normal;transition:color .3s}
 .wnav i.on{color:var(--blue);font-weight:500}
 .wex{margin-left:auto;font:400 12px var(--mono);color:var(--grey);background:var(--wash);border-radius:999px;padding:4px 10px}
-.stage{display:grid;grid-template-columns:minmax(240px,.8fr) 1.6fr;min-height:430px}
+.stage{display:grid;grid-template-columns:minmax(240px,.8fr) 1.6fr;min-height:470px}
 .stage[hidden]{display:none}
 .side{padding:34px 30px;background:var(--wash);border-right:1px solid var(--line)}
 .side h3{font-size:24px;line-height:1.18;letter-spacing:-.03em}
@@ -93,6 +93,22 @@ h2{font-size:clamp(28px,4vw,46px);line-height:1.1;letter-spacing:-.035em;text-al
 .rung b{display:block;font-size:15px;font-weight:600}.rung span{font-size:13px;color:var(--grey)}
 .rung.in{border-color:var(--blue);background:var(--pale)}
 .rung.wait{opacity:.55}
+.slack{border:1px solid var(--line);border-radius:12px;background:#fff;margin:0 0 14px;overflow:hidden;box-shadow:0 14px 34px -22px rgba(15,42,74,.45)}
+.slack-head{display:flex;align-items:center;gap:10px;margin:0;padding:8px 14px;border-bottom:1px solid var(--line);background:var(--wash);font-size:14px}
+.slack-head span{margin-left:auto;font:400 12px var(--mono);color:var(--grey)}
+.slack-msg{display:flex;gap:12px;padding:12px 14px}
+.slack-mark{flex:none;width:34px;height:34px;border-radius:8px;background:var(--pale) url("/logo.svg") center/20px no-repeat}
+.slack-from{margin:0;font-size:14px;display:flex;align-items:baseline;gap:8px}
+.slack-from em{font-style:normal;font-size:11px;color:var(--grey);background:#eceff3;border-radius:4px;padding:1px 6px}
+.slack-from time{font-size:12px;color:var(--grey)}
+.slack-text{margin:3px 0 0;font-size:15px;line-height:1.45;border-left:3px solid var(--red);padding-left:10px}
+.slack-also{margin:6px 0 0;font-size:13px;color:var(--grey)}
+.reach{display:grid;grid-template-columns:1.25fr 1fr 1fr;gap:16px;max-width:1080px;margin:48px auto 30px}
+.reach article{border:1px solid var(--line);border-radius:18px;padding:24px;background:#fff}
+.reach article.lead{border-color:var(--blue);box-shadow:0 30px 70px -45px rgba(10,96,255,.7)}
+.reach h4{font-size:22px;margin-bottom:8px}
+.reach p{color:var(--grey);font-size:16px;font-weight:300;margin:0}
+.reach .how{margin-top:12px;font-size:14px;color:var(--navy);background:var(--pale);border-radius:10px;padding:10px 12px;font-weight:400}
 .chips{display:flex;gap:8px;margin:0 0 14px}
 .chips span{font-size:13px;border-radius:999px;padding:5px 12px;background:var(--navy);color:#fff}
 .result{font-size:17px;margin:0}.result b{color:var(--blue);font-size:22px;letter-spacing:-.02em;margin-right:6px}
@@ -214,7 +230,7 @@ footer .brand{font-size:16px;color:var(--navy);margin-right:auto}
   .top nav{display:none}.top .btn{margin-left:auto}
   .stage{grid-template-columns:1fr}.side{border-right:0;border-bottom:1px solid var(--line);padding:24px}
   .rungs{grid-template-columns:1fr 1fr}.bar span{flex-basis:150px}
-  .versus,.flow,.ladder,.promises,.trio,.road{grid-template-columns:1fr}
+  .versus,.flow,.ladder,.promises,.trio,.road,.reach{grid-template-columns:1fr}
   .arrow{display:none}.ladder article{margin-top:0!important}
   .wnav{display:none}
   .tabs{overflow-x:auto;justify-content:flex-start}
