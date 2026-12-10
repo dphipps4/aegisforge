@@ -103,12 +103,12 @@ $(localfiles)
 OSSEC
 }
 
-if render_ossec | put /var/ossec/etc/ossec.conf 0640 root:wazuh; then AGENT_RESTART=1; fi
+if put /var/ossec/etc/ossec.conf 0640 root:wazuh < <(render_ossec); then AGENT_RESTART=1; fi
 
 # The enrollment password is needed once. It is written only while the agent has no key, and removed
 # as soon as enrollment has worked, so it does not stay on the disk.
 if [ ! -s "$(P /var/ossec/etc/client.keys)" ] && [ -n "${ENROLL_PASS:-}" ]; then
-  if printf '%s' "$ENROLL_PASS" | put /var/ossec/etc/authd.pass 0640 root:wazuh; then AGENT_RESTART=1; fi
+  if put /var/ossec/etc/authd.pass 0640 root:wazuh < <(printf '%s' "$ENROLL_PASS"); then AGENT_RESTART=1; fi
 fi
 
 # ---- the ladder (data only) ---------------------------------------------------------------------
@@ -136,10 +136,10 @@ fi
 BOUNCER_CONF=/etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml
 if [ -f "$(P $BOUNCER_CONF)" ] && [ -n "${BOUNCER_KEY:-}" ]; then
   # Replace two keys, and write the file only if that changed it.
-  awk -v api_url="http://$SECURITY_PRIVATE_IP:8080/" -v api_key="$BOUNCER_KEY" '
+  if put "$BOUNCER_CONF" 0600 root:root < <(awk -v api_url="http://$SECURITY_PRIVATE_IP:8080/" -v api_key="$BOUNCER_KEY" '
     /^api_url:/ { print "api_url: " api_url; next }
     /^api_key:/ { print "api_key: " api_key; next }
-    { print }' "$(P $BOUNCER_CONF)" | if put "$BOUNCER_CONF" 0600 root:root; then BOUNCER_RESTART=1; fi
+    { print }' "$(P $BOUNCER_CONF)"); then BOUNCER_RESTART=1; fi
 fi
 
 # ---- the web-bans unit (web only) ---------------------------------------------------------------

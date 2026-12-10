@@ -22,12 +22,13 @@
 #   AEGIS_BOUNCER_KEY            this server's bouncer key
 #   AEGIS_BOUNCER_KEYS           for ROLE=security: "name:key name:key", registered with the engine
 #   AEGIS_CROWDSEC_AGENT_PASSWORD  for ROLE=security: the web agent's password, registered
+#   AEGIS_REPO_DIR               the checkout to read ladder/aegis-ladder from (default: this one)
 #   AEGIS_RENDERED               where `aegis render` wrote ladder.conf (default deploy/rendered)
 #   AEGIS_DRY_RUN=1              print the script instead of running it
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
-repo=$(cd "$here/../.." && pwd)
+repo=${AEGIS_REPO_DIR:-$(cd "$here/../.." && pwd)}
 # shellcheck source=lib.sh
 source "$here/lib.sh"
 

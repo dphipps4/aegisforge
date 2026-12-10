@@ -52,8 +52,8 @@ aegis_quote() { printf '%q' "$1"; }
 aegis_remote_library() {
   cat <<'REMOTE_LIB'
 set -euo pipefail
-# So that `cmd | put ...` runs put in this shell and CHANGED survives it.
-shopt -s lastpipe
+# `put` must run in THIS shell so CHANGED survives it: feed it with `put ... < <(command)`, never
+# with a pipe (a pipe would run it in a subshell).
 
 # AEGIS_ROOT lets the test suite run a script against a scratch folder. On a server it is empty.
 AEGIS_ROOT=${AEGIS_ROOT:-}

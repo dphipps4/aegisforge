@@ -158,7 +158,7 @@ if (( ${#to_start[@]} > 0 )); then
 
   env_args=(--env-file "$AEGIS_ROOT/etc/aegisforge/$ROLE.env")
   [[ -f "$AEGIS_ROOT/etc/aegisforge/$ROLE.env" ]] || env_args=()
-  if docker compose -f "$COMPOSE_DIR/$ROLE.yml" "${env_args[@]}" --env-file "$IMAGES_ENV" up -d --no-build "${to_start[@]}"; then
+  if docker compose -f "$COMPOSE_DIR/$ROLE.yml" ${env_args[@]+"${env_args[@]}"} --env-file "$IMAGES_ENV" up -d --no-build "${to_start[@]}"; then
     log "started ${to_start[*]} from release $(jq -r '.version // "unknown"' "$work/release.json")"
   else
     log "docker compose failed for ${to_start[*]}; will retry"

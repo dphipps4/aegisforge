@@ -73,7 +73,7 @@ if [ "$have" != "$COSIGN_VERSION" ]; then
 fi
 
 # The puller's settings. The owner and name are the identity every signature is checked against.
-printf 'REPO_OWNER=%s\nREPO_NAME=%s\nROLE=%s\n' "$OWNER" "$NAME" "$ROLE" | put /etc/aegisforge/puller.conf 0644 root:root || true
+put /etc/aegisforge/puller.conf 0644 root:root < <(printf 'REPO_OWNER=%s\nREPO_NAME=%s\nROLE=%s\n' "$OWNER" "$NAME" "$ROLE") || true
 put_from_stage /usr/local/sbin/aegis-puller 0755 root:root puller.sh || true
 if put_from_stage /etc/systemd/system/aegisforge-puller.service 0644 root:root systemd/aegisforge-puller.service; then UNITS_CHANGED=1; fi
 if put_from_stage /etc/systemd/system/aegisforge-puller.timer 0644 root:root systemd/aegisforge-puller.timer; then UNITS_CHANGED=1; fi
