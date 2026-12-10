@@ -9,3 +9,6 @@
 - Reason it is normal:
 - Example that must stay quiet:
 - Neighbour that must still alarm:
+
+## First contribution?
+<!-- Read CLA.md and paste its one sentence here. -->
