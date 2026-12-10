@@ -1,0 +1,22 @@
+name: checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install pytest
+      - name: Cleanliness check
+        env:
+          AEGIS_SCRUB_TERMS: ${{ secrets.AEGIS_SCRUB_TERMS }}
+        run: python3 tools/scrub_check.py
+      - name: Unit tests
+        run: python -m pytest -q

@@ -1,0 +1,15 @@
+name: A noisy alert
+description: Normal work raises an alarm on a fresh install
+labels: [tuning]
+body:
+  - type: textarea
+    id: line
+    attributes: {label: The alert, description: "The raw line or event, with host names and addresses removed.", render: text}
+    validations: {required: true}
+  - type: textarea
+    id: why
+    attributes: {label: Why it is normal, description: "What program does this, and when."}
+    validations: {required: true}
+  - type: input
+    id: count
+    attributes: {label: How often it fires}
