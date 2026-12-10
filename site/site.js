@@ -8,7 +8,8 @@
   var tabs = [].slice.call(document.querySelectorAll(".tabs button"));
   var stages = [].slice.call(document.querySelectorAll(".stage"));
   var navs = [].slice.call(document.querySelectorAll(".wnav i"));
-  var timers = [], current = "detect", playing = true;
+  var timers = [], current = "detect", playing = true, started = false;
+  var win = document.getElementById("window");
   var still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   function later(fn, ms) { timers.push(setTimeout(fn, ms)); }
@@ -33,11 +34,14 @@
     var steps = [].slice.call(stage.querySelectorAll("[data-step]"));
     var total = steps.length * STEP + HOLD;
     stages.forEach(function (s) { s.hidden = s !== stage; });
+    // Every tab is unselected first and the layout is read once, so the selected tab's progress
+    // bar (drawn on its ::after) starts again even when the same scene is shown twice in a row.
+    tabs.forEach(function (t) { t.setAttribute("aria-selected", "false"); });
+    void win.offsetWidth;
     tabs.forEach(function (t) {
-      var on = t.dataset.scene === name;
-      t.setAttribute("aria-selected", on ? "true" : "false");
+      if (t.dataset.scene !== name) return;
       t.style.setProperty("--dur", (still ? 0 : total) + "ms");
-      if (on) { t.style.animation = "none"; void t.offsetWidth; t.style.animation = ""; }
+      t.setAttribute("aria-selected", "true");
     });
     navs.forEach(function (n) { n.classList.toggle("on", n.dataset.n === name); });
     steps.forEach(function (s) { s.classList.remove("in"); });
@@ -71,14 +75,15 @@
   if (replay) replay.addEventListener("click", function () { playing = true; show("detect", true); });
 
   // Start when the demo scrolls into view, and stop the cycle while the tab is in the background.
-  var win = document.getElementById("window"), started = false;
   if (win && "IntersectionObserver" in window) {
     new IntersectionObserver(function (entries) {
       if (entries[0].isIntersecting && !started) { started = true; show("detect", true); }
     }, { threshold: 0.25 }).observe(win);
-  } else if (win) { show("detect", true); }
+  } else if (win) { started = true; show("detect", true); }
+  // In the background the timers stop. On return the current scene plays again from its start:
+  // cycling on if it was cycling, or once if a visitor had picked a tab.
   document.addEventListener("visibilitychange", function () {
-    if (document.hidden) clear(); else if (started && playing) show(current, true);
+    if (document.hidden) clear(); else if (started) show(current, playing);
   });
 
   /* The contact form posts to /contact on the same host. */
@@ -91,8 +96,14 @@
     var button = form.querySelector("button");
     button.disabled = true; status.textContent = "Sending…";
     fetch("/contact", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) })
-      .then(function (r) { if (!r.ok) throw new Error(String(r.status)); status.textContent = "Thank you. We will write back."; form.reset(); })
-      .catch(function () { status.className = "bad"; status.textContent = "That did not send. Please try again in a minute."; })
+      .then(function (r) {
+        if (r.ok) { status.textContent = "Thank you. We will write back."; form.reset(); return; }
+        status.className = "bad";
+        if (r.status === 400) status.textContent = "Please check your email address and your message.";
+        else if (r.status === 429) status.textContent = "Too many messages from here. Please try again in a few minutes.";
+        else status.textContent = "That did not send. Please try again in a minute.";
+      })
+      .catch(function () { status.className = "bad"; status.textContent = "That did not send. Please check your connection and try again."; })
       .then(function () { button.disabled = false; });
   });
 })();
