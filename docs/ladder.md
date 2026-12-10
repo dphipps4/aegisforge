@@ -4,7 +4,7 @@ When something is truly wrong, AegisForge responds in steps, and climbs only as 
 
 | Rung | What it does | By default |
 |---|---|---|
-| 1 Block | Cuts every path into the data server from the private network. Your site and database keep running. | Automatic |
+| 1 Block | Cuts every path into the data server from the private network except the one your product uses to reach its database. Your site keeps running. | Automatic |
 | 2 Read-only | Your data can be read and cannot be changed. Customers are still served; saving waits. | Automatic |
 | 3 Rotate | Replaces every credential at once. | Asks you first |
 | 4 Fail over | Rebuilds the data server in a second location and moves the product to it. | Asks you first |
@@ -34,15 +34,17 @@ In order, on the data server:
 
 1. Save evidence: running programs, open connections, containers, recent sign-ins, the last hour
    of the system log, and the alert history. Copy it offsite.
-2. Add a firewall chain that drops everything arriving from the private network, except
-   connections already open and the administration path. A second rule covers ports that
-   containers publish, which the first would miss.
+2. Add a firewall chain that drops everything arriving from the private network, with three
+   exceptions: connections already open, the administration path, and the one address and port
+   your product uses to reach its database (the `KEEP_OPEN` setting). The same chain is applied to
+   ports that containers publish, which the ordinary input path would miss.
 3. Ask Vault to revoke every short-lived database login.
 4. Tell every channel. Better Stack phones.
 5. Arm the release timer.
 
-Your product keeps its open database connections, so a visitor in the middle of something is not
-cut off. New connections from the private network are refused.
+Your product keeps working. Remote shells, the other databases' ports, and every other way from
+another server into this one are shut. If an attacker is on the web server, the only thing they
+can still reach here is the product's own database login, and rung 2 deals with that.
 
 **It does not depend on the security server.** The script, its settings and its timer are all
 local to the data server. If the network is the thing under attack, the rung still runs and still

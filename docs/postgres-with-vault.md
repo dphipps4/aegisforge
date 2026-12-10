@@ -31,7 +31,7 @@ Created by [`db/roles.sql`](../db/roles.sql). None has a password when it is cre
 | `svc_console` | `aegis_console_rw` | The console: writes lessons and requests |
 | `svc_tune` | `aegis_tune_rw` | The tuning script: reads lessons, writes its own run rows |
 | `svc_intake` | `aegis_intake_rw` | Alert intake: writes alerts |
-| `svc_ladder` | `aegis_ladder_rw` | The ladder: records what it did |
+| `svc_ladder` | `aegis_ladder_rw` | The ladder's helper on the security server: records what was done and answers requests from the console |
 | `vaultadmin` | none | Vault only. May set passwords for the roles above and nothing else. |
 
 ## How Vault is connected
@@ -77,8 +77,10 @@ GRANT  app_ro TO   svc_app;
 SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = 'svc_app';
 ```
 
-Release is the same three statements with the groups swapped. The rung runs them as `svc_ladder`,
-which is granted exactly the right to change those two memberships.
+Release is the same three statements with the groups swapped. The rung runs them on the data
+server itself, as the database's own local superuser, which cannot be reached over the network at
+all. It needs no password, no other server and no network, so it works even when the network is
+the thing under attack.
 
 What a customer sees: pages load, and saving shows "saving is paused". Your product should catch
 Postgres error `42501` (insufficient privilege) on a write and show that message; the
