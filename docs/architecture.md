@@ -69,7 +69,7 @@ so there is one judgment about what is worth waking someone for.
 |---|---|---|
 | The internet | `web`, ports 80 and 443 | Your product and the console |
 | `web` | `data`, port 5432 | Your product reads and writes its data |
-| `web`, `data` | `security`, ports 1514, 8080, 8200, 8090 | Agents report, credentials are fetched, alerts are sent |
+| `web`, `data` | `security`, ports 1514, 8080, 8200, 8480 | Agents report, credentials are fetched, alerts are sent to intake |
 | `security` | `web`, `data`, port 22 on the private network | The tuning script installs rule files |
 | A person | Everything, through the administration path | SSH, the Vault screen, the Wazuh dashboard; Google sign-in only |
 
