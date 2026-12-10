@@ -1,0 +1,32 @@
+{
+  "name": "aegisforge-console",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The AegisForge console: seven simple screens on AdminJS. It writes rows and nothing else.",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test \"test/unit/*.test.*\"",
+    "test:browser": "node --test --test-timeout=240000 test/browser/",
+    "screens": "node test/browser/screens.mjs"
+  },
+  "dependencies": {
+    "@adminjs/express": "^6.1.1",
+    "@adminjs/sql": "^2.2.6",
+    "adminjs": "^7.8.17",
+    "express": "^4.22.3",
+    "geist": "^1.9.2",
+    "openid-client": "^6.9.1",
+    "pg": "^8.23.1",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "styled-components": "^5.3.11"
+  },
+  "devDependencies": {
+    "playwright": "^1.65.2"
+  }
+}

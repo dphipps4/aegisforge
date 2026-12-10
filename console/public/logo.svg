@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 112">
+<!-- AegisForge mark: a shield seen from above and to the left, with an anvil forged on its face.
+     Three planes of light (top, front, side) on both; lines converge downward (three-point perspective). -->
+<path d="M52 5 L10 17 L11 56 C12 80 28 98 50 108 Z" fill="#0A60FF"/>
+<path d="M52 5 L88 15 L87 54 C86 79 71 97 50 108 Z" fill="#0B3F9E"/>
+<path d="M10 17 L52 5 L88 15 L52 9.500 Z" fill="#7FB2FF"/>
+<path d="M22 45 L35 40 L41 35 L76 35 L71 40 Z" fill="#FFFFFF"/>
+<path d="M22 45 L35 40 L71 40 L70.500 50 L59 50 L56.500 60 L64 67 L63.700 73 L33 73 L32.700 67 L41 60 L39 50 L30 50 Z" fill="#DCE9FB"/>
+<path d="M71 40 L76 35 L75.300 45 L70.500 50 Z" fill="#8DB8F5"/>
+<path d="M64 67 L68.500 62.500 L68.200 68.500 L63.700 73 Z" fill="#8DB8F5"/>
+<path d="M56.500 60 L60.500 56 L68.500 62.500 L64 67 Z" fill="#B7D2F8"/>
+<path d="M60 17 L61.800 22.200 L67 24 L61.800 25.800 L60 31 L58.200 25.800 L53 24 L58.200 22.200 Z" fill="#00BCEB"/>
+</svg>

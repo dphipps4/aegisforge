@@ -1,0 +1,132 @@
+/* AegisForge console. White page, navy ink, one blue accent. Never dark, never orange. */
+@font-face { font-family: "Geist"; src: url("/static/fonts/Geist-Variable.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+
+:root {
+  --navy: #0f2a4a; --blue: #0a60ff; --deep: #0b3f9e; --pale: #eef4fd; --line: #d0dbea; --grey: #5b6878;
+  --red: #c62828; --ok: #0b6b3a; --wash: #f6f9fd;
+  --af-font: "Geist", -apple-system, "Helvetica Neue", Arial, sans-serif;
+}
+
+/* Pages of our own: hide AdminJS's sidebar and header, and let the page use the full width. */
+body.af-page, body.af-page #app, body.af-page [data-css="layout"] { background: #fff; }
+body.af-page [data-css="sidebar"], body.af-page [data-css="sidebar-mobile"], body.af-page [data-css="header"], body.af-page [data-css="topbar"],
+body.af-page [data-css="version"] { display: none !important; }
+body.af-page [data-css="layout"] { padding: 0 !important; margin: 0 !important; width: 100% !important; left: 0 !important; }
+body.af-page [data-css="layout"] > div { padding: 0 !important; margin: 0 !important; }
+body.af-page [data-css="layout"] section[data-css], body.af-page [data-css="layout"] > section { padding: 0 !important; margin: 0 !important; }
+
+.af-shell, .af-shell *, .af-signin, .af-signin * { box-sizing: border-box; font-family: var(--af-font); }
+.af-shell { background: #fff; color: var(--navy); min-height: 100vh; font-size: 16px; line-height: 1.5; }
+.af-pad { max-width: 1040px; margin: 0 auto; padding: 32px 24px 80px; }
+
+/* The single top bar */
+.af-bar { display: flex; align-items: center; gap: 22px; padding: 12px 28px; border-bottom: 1px solid var(--line); background: #fff; position: sticky; top: 0; z-index: 5; flex-wrap: wrap; }
+.af-bar .af-logo { display: flex; align-items: center; gap: 9px; font-weight: 700; font-size: 18px; letter-spacing: -.2px; color: var(--navy); text-decoration: none; }
+.af-bar nav { display: flex; gap: 20px; }
+.af-bar a { color: var(--grey); text-decoration: none; font-weight: 600; font-size: 14px; }
+.af-bar nav a.on, .af-bar a:hover { color: var(--blue); }
+.af-bar .af-adv { margin-left: auto; }
+.af-bar .af-who { color: var(--grey); font-size: 13px; }
+.af-bar .af-who a { font-weight: 500; text-decoration: underline; }
+
+h4 { font-weight: 600; }
+.af-big { font-size: 34px; font-weight: 700; letter-spacing: -.8px; line-height: 1.15; margin: 8px 0 0; color: var(--navy); }
+.af-big.incident { color: var(--red); }
+.af-sub { color: var(--grey); margin: 6px 0 22px; font-size: 16px; }
+.af-sub.flush { margin: 0; }
+.af-foot { margin-top: 22px; }
+.af-link, .af-sub a { color: var(--deep); font-weight: 600; text-decoration: none; }
+
+.af-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+.af-card { background: var(--pale); border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
+.af-card h4 { margin: 0 0 4px; font-size: 16px; }
+.af-card .n { font-size: 40px; font-weight: 700; letter-spacing: -1px; color: var(--deep); line-height: 1.1; }
+.af-card small { color: var(--grey); font-size: 14px; }
+
+.af-rungs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-top: 16px; }
+.af-rung { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--line); border-radius: 14px; padding: 16px; background: #fff; color: var(--navy); text-decoration: none; }
+.af-rung.live { border-color: var(--blue); background: var(--pale); }
+.af-rung b { font-size: 16px; font-weight: 600; }
+.af-rung span { font-size: 13px; color: var(--grey); }
+.af-seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; margin-top: 4px; }
+.af-seg button { flex: 1; border: 0; background: #fff; color: var(--grey); font: 600 13px var(--af-font); padding: 7px 10px; cursor: pointer; }
+.af-seg button.on { background: var(--blue); color: #fff; }
+
+.af-pill { display: inline-block; border-radius: 999px; padding: 3px 11px; font-size: 12px; font-weight: 700; white-space: nowrap; }
+.af-pill.ok { background: #e3f3ea; color: var(--ok); }
+.af-pill.blue { background: #dce8ff; color: var(--deep); }
+.af-pill.red { background: #fbe6e6; color: var(--red); }
+.af-pill.grey { background: #eceff3; color: var(--grey); }
+
+.af-btn { display: inline-block; background: var(--blue); color: #fff; border: 1px solid var(--blue); font: 600 14px var(--af-font); border-radius: 999px; padding: 9px 20px; cursor: pointer; text-decoration: none; }
+.af-btn:hover:not(:disabled) { background: var(--deep); border-color: var(--deep); }
+.af-btn.ghost { background: #fff; color: var(--deep); border-color: #b9c6d8; }
+.af-btn.ghost:hover:not(:disabled) { background: var(--pale); }
+.af-btn.red { background: #fff; color: var(--red); border-color: var(--red); }
+.af-btn:disabled { opacity: .45; cursor: default; }
+.af-link-btn { background: none; border: 0; color: var(--grey); font: 500 14px var(--af-font); cursor: pointer; padding: 0 6px; text-decoration: underline; }
+
+.af-row { display: flex; align-items: center; gap: 16px; padding: 14px 0; border-bottom: 1px solid var(--line); }
+.af-row > .af-pill:first-child { min-width: 78px; text-align: center; }
+.af-row .t { flex: 1; min-width: 0; }
+.af-row .t b { display: block; font-weight: 600; }
+.af-row .t span { display: block; color: var(--grey); font-size: 14px; }
+.af-row .t span.why { color: var(--navy); }
+.af-row .t span.af-vault { font-size: 12px; margin-top: 2px; }
+.af-level { margin-top: 4px; }
+.af-level select { margin: 0 8px; font: 500 14px var(--af-font); border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; background: #fff; color: var(--navy); }
+.af-check { margin-left: 8px; }
+
+.af-sw { width: 42px; height: 24px; border-radius: 999px; background: var(--blue); position: relative; flex: none; border: 0; padding: 0; cursor: pointer; }
+.af-sw::after { content: ""; position: absolute; top: 3px; left: 21px; width: 18px; height: 18px; border-radius: 50%; background: #fff; }
+.af-sw.off { background: #c5cedb; }
+.af-sw.off::after { left: 3px; }
+.af-sw.lock { background: #8da1bd; cursor: not-allowed; }
+
+.af-tabs { display: flex; gap: 22px; flex-wrap: wrap; border-bottom: 1px solid var(--line); padding-bottom: 8px; margin-bottom: 8px; }
+.af-tabs button { background: none; border: 0; padding: 4px 0; font: 600 16px var(--af-font); color: var(--grey); cursor: pointer; }
+.af-tabs button.on { color: var(--blue); }
+
+.af-notice { background: var(--pale); border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px; margin: 12px 0; display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.af-notice.plain { background: #fff; display: block; }
+.af-foot-row { display: flex; align-items: center; gap: 16px; padding-top: 18px; flex-wrap: wrap; }
+.af-choices { display: flex; gap: 12px; flex-wrap: wrap; margin: 20px 0 8px; }
+.af-pager { display: flex; align-items: center; gap: 16px; justify-content: center; padding: 22px 0; color: var(--grey); font-size: 14px; }
+.af-history { margin-top: 26px; border-top: 1px solid var(--line); padding-top: 10px; }
+.af-hrow { padding: 6px 0; font-size: 14px; color: var(--grey); }
+.af-empty { padding: 14px 0 6px; }
+.af-empty .af-big { font-size: 30px; }
+.af-problem { color: var(--red); font-weight: 600; margin: 10px 0; }
+.af-pre { background: var(--wash); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; font: 13px/1.45 ui-monospace, Menlo, monospace; overflow: auto; max-height: 260px; margin: 6px 0 10px; color: var(--navy); }
+.af-checks { list-style: none; padding: 0; margin: 8px 0; font-size: 14px; }
+.af-checks li { margin: 6px 0; }
+.af-checks span { color: var(--grey); }
+
+.af-overlay { position: fixed; inset: 0; background: rgba(15, 42, 74, .28); display: flex; align-items: flex-start; justify-content: center; padding: 8vh 16px 16px; overflow: auto; z-index: 50; }
+.af-dialog { width: 100%; max-width: 580px; background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 24px 26px; box-shadow: 0 10px 30px rgba(15, 42, 74, .18); }
+.af-dialog h4 { margin: 0 0 6px; font-size: 22px; letter-spacing: -.3px; }
+.af-say { background: var(--pale); border-radius: 12px; padding: 13px 15px; margin: 12px 0; font-size: 15px; }
+.af-say.plain { background: #fff; border: 1px solid var(--line); }
+.af-field { display: block; margin: 12px 0; }
+.af-field span { display: block; font-size: 14px; color: var(--grey); margin-bottom: 4px; }
+.af-field input, .af-field textarea { width: 100%; border: 1px solid #b9c6d8; border-radius: 10px; padding: 10px 12px; font: 15px var(--af-font); color: var(--navy); background: #fff; }
+.af-field input:focus, .af-field textarea:focus { outline: 2px solid var(--blue); outline-offset: 1px; }
+.af-actions { display: flex; align-items: center; gap: 12px; margin-top: 18px; flex-wrap: wrap; }
+.af-run { margin-top: 10px; }
+
+/* Sign-in */
+body.af-plain { margin: 0; background: #fff; font-family: var(--af-font); color: var(--navy); }
+.af-signin { max-width: 420px; margin: 14vh auto 0; padding: 0 24px; text-align: center; }
+.af-signin h1 { font-size: 34px; letter-spacing: -.8px; margin: 14px 0 6px; }
+.af-signin .af-lede { color: var(--grey); font-size: 18px; }
+.af-signin .af-note { color: var(--grey); font-size: 13px; }
+
+@media (max-width: 760px) {
+  .af-cards, .af-rungs { grid-template-columns: 1fr; }
+  .af-bar { gap: 12px; padding: 10px 16px; }
+  .af-bar nav { gap: 14px; flex-wrap: wrap; }
+  .af-bar .af-adv { margin-left: 0; }
+  .af-row { flex-wrap: wrap; }
+}
+
+.af-link-btn.left { padding: 0; color: var(--deep); font-weight: 600; text-decoration: none; }
