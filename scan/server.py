@@ -33,6 +33,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -263,11 +264,25 @@ class Handler(BaseHTTPRequestHandler):
         return
 
 
-def ask(kind: str, text: str, port: int = PORT) -> dict:
+#: Seconds `ask` waits for a server that has just been started and is not listening yet.
+ASK_WAIT = float(os.environ.get("AEGIS_SCAN_ASK_WAIT", "60"))
+
+
+def ask(kind: str, text: str, port: int = PORT, wait: float | None = None, sleep=time.sleep) -> dict:
+    """Ask the server in this container. A server that is still starting (it loads its rules for
+    some seconds before it listens) is waited for, so the command typed right after the container was
+    started is answered, not turned away. MEASURED 2026-12-20: it listens about 9 s after its start."""
     request = urllib.request.Request(f"http://127.0.0.1:{port}/scan", data=json.dumps({"source": text, "kind": kind}).encode(),
                                      headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(request, timeout=SCAN_SECONDS + 10) as response:
-        return json.loads(response.read())
+    deadline = time.monotonic() + (ASK_WAIT if wait is None else wait)
+    while True:
+        try:
+            with urllib.request.urlopen(request, timeout=SCAN_SECONDS + 10) as response:
+                return json.loads(response.read())
+        except urllib.error.URLError as error:
+            if not isinstance(error.reason, ConnectionRefusedError) or time.monotonic() >= deadline:
+                raise
+            sleep(1)
 
 
 def main(argv: list[str] | None = None) -> int:

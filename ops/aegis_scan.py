@@ -73,7 +73,7 @@ def running(container: str, run: Runner) -> bool:
 
 
 def ask(container: str, kind: str, text: str, run: Runner) -> dict:
-    code, out = run(["docker", "exec", "-i", container, "python", "/opt/aegisforge/scan/server.py", "ask", kind], text, 90)
+    code, out = run(["docker", "exec", "-i", container, "python", "/opt/aegisforge/scan/server.py", "ask", kind], text, 200)
     try:
         answer = json.loads(out.strip().splitlines()[-1])
         if isinstance(answer, dict) and isinstance(answer.get("findings"), list):

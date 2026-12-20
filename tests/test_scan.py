@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -294,6 +295,30 @@ def test_nothing_in_a_request_can_name_a_rule_file_or_an_address(server, monkeyp
         assert server.ask("shell", "true\n", port)["note"] == ""
     finally:
         http.shutdown()
+
+
+def test_a_scanner_that_is_still_starting_is_waited_for_and_one_that_never_listens_is_said(server, monkeypatch):
+    monkeypatch.setattr(server.subprocess, "Popen", FakeEngine(json.dumps({"results": []})))
+    import socket
+    probe = socket.socket()
+    probe.bind(("127.0.0.1", 0))
+    port = probe.getsockname()[1]
+    probe.close()
+    started = {}
+
+    def start_late(_seconds):
+        # The first wait is when the server comes up, as it does some seconds after its container.
+        if not started:
+            started["http"] = server.BoundedServer(("127.0.0.1", port), server.Handler)
+            threading.Thread(target=started["http"].serve_forever, daemon=True).start()
+    try:
+        assert server.ask("shell", "true\n", port, wait=30, sleep=start_late)["note"] == ""
+        assert started, "the first try was refused and the ask waited"
+    finally:
+        started["http"].shutdown()
+        started["http"].server_close()
+    with pytest.raises(urllib.error.URLError):
+        server.ask("shell", "true\n", port, wait=0, sleep=lambda _s: None)
 
 
 def test_it_logs_counts_and_never_the_text(server, monkeypatch, capsys):
