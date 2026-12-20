@@ -86,7 +86,9 @@ def test_the_quick_start_is_the_whole_walk_in_order():
     walk = [line for block in blocks("quick-start.md") for line in block]
     at = lambda words: next(i for i, line in enumerate(walk) if words in line)   # noqa: E731
     assert at("run --rm setup") < at("--profile core up -d") < at("--profile tune run --rm tune") < at("drill attack") \
-        < at("report --days 1") < at("prove /config") < at("--profile scan up -d scan") < at("aegis scan") < at(" down")
+        < at("report --days 1") < at("prove /config") < at("--profile scan up -d --build scan") < at("aegis scan") < at(" down")
+    # From a checkout nothing can be pulled, so every command that starts a service of ours builds it.
+    assert all("--build" in line for line in walk if kind(line) == "compose" and " up -d" in line)
     assert not any("--volumes" in line or " -v " in line.split("docker compose")[-1] for line in walk if kind(line) == "compose"), \
         "no command of the quick start removes a volume"
 

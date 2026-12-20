@@ -113,7 +113,7 @@ A sealed container that reads a script and says what it found. It has no route o
 nothing. See [the scanner](scan.md).
 
 ```sh
-docker compose --profile scan up -d scan
+docker compose --profile scan up -d --build scan
 ../../aegis scan ../../ladder
 ```
 

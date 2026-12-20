@@ -13,9 +13,12 @@ dropped, a memory limit, and a network with no route out. It publishes no port.
 ## Start it and use it
 
 ```sh
-docker compose --profile scan up -d scan
+docker compose --profile scan up -d --build scan
 ../../aegis scan ../../ladder
 ```
+
+(`--build` is for a checkout; from a release the image is pulled.) The scanner loads its rules for
+about nine seconds before it listens, and a scan asked for in that time waits for it.
 
 `aegis scan PATH` reads one file or every script in a folder: shell, Python, YAML, XML, JSON,
 JavaScript and TypeScript, told apart by the file's ending or its first line. A file never leaves
