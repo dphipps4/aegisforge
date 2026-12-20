@@ -39,8 +39,14 @@ say() { echo "aegis-rules ($detector): $*" >&2; }
 
 # ---- the testers: each takes a candidate folder and prints what its detector says --------------
 test_falco() {
-  # The stock rules first, then ours: ours only add exceptions to rules the stock file defines.
-  falco -V "${AEGIS_FALCO_STOCK:-/etc/falco/falco_rules.yaml}" -V "$1/falco/aegis_overrides.yaml"
+  # The stock rules first, then every file of the candidate in name order, as the running Falco
+  # loads them: ours (which add exceptions to rules the stock file defines), then the consumer's own.
+  set -- "$1" -V "${AEGIS_FALCO_STOCK:-/etc/falco/falco_rules.yaml}"
+  for f in "$1"/falco/*.yaml; do
+    [ -e "$f" ] && set -- "$@" -V "$f"
+  done
+  shift
+  falco "$@"
 }
 
 test_wazuh() {

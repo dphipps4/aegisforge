@@ -39,7 +39,7 @@ import yaml  # noqa: E402
 from psycopg.rows import dict_row  # noqa: E402
 from psycopg.types.json import Jsonb  # noqa: E402
 
-from tune import bundle, floors, install, prove, render  # noqa: E402
+from tune import bundle, consumer, floors, install, prove, render  # noqa: E402
 
 DSN_FILE = "/run/aegisforge/tune-db"
 TABLES = {"falco": "aegis.falco_tuning", "crowdsec": "aegis.crowdsec_tuning", "wazuh": "aegis.wazuh_tuning"}
@@ -113,8 +113,10 @@ def describe_changes(lessons: list[dict], previous: dict | None, files: dict[str
 def run_pipeline(lessons: list[dict], settings: dict | None, installer: install.Installer | None, *,
                  preview: bool = False, docker: bool = True, allow_unproven: bool = False,
                  runner: prove.Runner = prove.subprocess_runner,
-                 detectors: prove.Detectors | None = None, signing_key: Path | None = None) -> dict[str, Any]:
-    """Everything but the database. Returns {"state", "files", "rendered", "checks", "error", "installed"}."""
+                 detectors: prove.Detectors | None = None, signing_key: Path | None = None,
+                 folder: consumer.Folder | None = None) -> dict[str, Any]:
+    """Everything but the database. `folder` is the consumer's own folder, when there is one: its rule
+    files go in beside the rendered ones, and the floors hold for them too. Returns {"state", "files", "rendered", "checks", "error", "installed"}."""
     cfg = render.merged_settings(settings)
     out: dict[str, Any] = {"state": "failed", "files": {}, "rendered": {}, "checks": [], "error": "", "installed": None}
     try:
@@ -123,10 +125,14 @@ def run_pipeline(lessons: list[dict], settings: dict | None, installer: install.
         out["checks"].append(prove.result("render", False, f"could not render the lessons: {error}"))
         out["error"] = out["checks"][-1]["detail"]
         return out
+    if folder is not None and not folder.problems:
+        rendered = folder.add_rules(rendered)
     out["rendered"], out["files"] = rendered, render.checksums(rendered)
     out["checks"].append(prove.result("render", True, f"{len(rendered)} files rendered"))
 
     checks = floors.check_floors(lessons)
+    if folder is not None:
+        checks.append(consumer.floor_check(folder, lessons, render.wazuh_rule_ids(lessons)))
     out["checks"] += [{**c, "result": "passed" if c["ok"] else "failed"} for c in checks]
     broken = [c for c in checks if not c["ok"]]
     if broken:
@@ -134,7 +140,8 @@ def run_pipeline(lessons: list[dict], settings: dict | None, installer: install.
         out["error"] = "Refused, nothing installed. " + " ".join(c["detail"] for c in broken)
         return out
 
-    proofs = prove.prove(rendered, lessons, cfg, runner=runner, docker=docker, detectors=detectors)
+    proofs = prove.prove(rendered, lessons, cfg, runner=runner, docker=docker, detectors=detectors,
+                         extra=folder.logtest_pairs() if folder is not None else None)
     out["checks"] += proofs
     failed = [c for c in proofs if c["ok"] is False]
     unrun = [c for c in proofs if c["ok"] is None]
@@ -201,16 +208,24 @@ def record(conn: psycopg.Connection, run_id: str, outcome: dict, changes: list[d
 
 def process_once(conn: psycopg.Connection, settings: dict | None, installer: install.Installer | None, *,
                  docker: bool = True, allow_unproven: bool = False, runner: prove.Runner = prove.subprocess_runner,
-                 log=print, detectors: prove.Detectors | None = None, signing_key: Path | None = None) -> str | None:
-    """Take the oldest asked run and finish it. Returns its final state, or None when nothing was asked."""
+                 log=print, detectors: prove.Detectors | None = None, signing_key: Path | None = None,
+                 config_dir: str | Path | None = None) -> str | None:
+    """Take the oldest asked run and finish it. Returns its final state, or None when nothing was asked.
+    With a consumer's folder, its lessons are first made equal in the tables (by slug, origin consumer);
+    a folder that is malformed changes nothing in the tables and the run is refused."""
     run = claim_next(conn)
     if not run:
         return None
     try:
+        folder = consumer.Folder(config_dir) if config_dir else None
+        if folder is not None:
+            folder.problems += consumer.taken_slugs(folder, read_lessons(conn))
+            if not folder.problems:
+                consumer.sync(conn, folder)
         lessons = read_lessons(conn)
         outcome = run_pipeline(lessons, settings, installer, preview=run["preview"], docker=docker,
                                allow_unproven=allow_unproven, runner=runner, detectors=detectors,
-                               signing_key=signing_key)
+                               signing_key=signing_key, folder=folder)
         changes = describe_changes(lessons, last_installed(conn), outcome["rendered"]) if outcome["rendered"] else []
     except Exception as error:   # the row must never be left 'running'
         outcome, changes = {"state": "failed", "files": {}, "error": f"The tuning script crashed: {error}",
@@ -247,7 +262,35 @@ def write_files(directory: str, files: dict[str, str]) -> None:
         target.write_text(text)
 
 
+def prove_folder(argv: list[str]) -> int:
+    """`prove DIR`: prove a consumer's folder with no database, beside the starter lessons. For their own
+    pipeline: exit 1 when the folder is malformed, a floor is broken, or a sample does not land where it must."""
+    parser = argparse.ArgumentParser(prog="aegis_tune.py prove", description=prove_folder.__doc__.splitlines()[0])
+    parser.add_argument("folder")
+    parser.add_argument("--settings")
+    parser.add_argument("--docker", action="store_true", help="also run the proofs that start the detectors' own images")
+    parser.add_argument("--strict", action="store_true", help="fail when a proof could not run")
+    args = parser.parse_args(argv)
+    folder = consumer.Folder(args.folder)
+    starters = consumer.starter_lessons()
+    folder.problems += consumer.taken_slugs(folder, starters)
+    outcome = run_pipeline(starters + folder.lessons, load_settings(args.settings), None, preview=True,
+                           docker=args.docker, allow_unproven=not args.strict, folder=folder)
+    for check in outcome["checks"]:
+        word = {True: "passed", False: "FAILED", None: "could not run"}[check["ok"]]
+        if check["ok"] is not True:
+            print(f"{word:>13}  {check['name']}: {check['detail']}")
+    samples = sum(len(l["samples"]) for l in folder.lessons) + len(folder.rule_samples)
+    print(f"{'PROVED' if outcome['state'] == 'installed' else 'NOT PROVED'}: {len(folder.lessons)} lessons, "
+          f"{len(folder.rules)} rule files, {samples} samples in {args.folder}"
+          + (f". {outcome['error']}" if outcome["error"] else ""))
+    return 0 if outcome["state"] == "installed" else 1
+
+
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["prove"]:
+        return prove_folder(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--once", action="store_true")
@@ -264,6 +307,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--detectors", default=os.environ.get("AEGIS_TUNE_DETECTORS", "falco,wazuh,crowdsec"),
                         help="the detectors whose answer is waited for, comma separated")
     parser.add_argument("--verdict-wait", type=int, default=180, help="seconds to wait for the detectors")
+    parser.add_argument("--config", default=os.environ.get("AEGIS_CONFIG_DIR", ""),
+                        help="the consumer's own folder (lessons, rules, samples, hooks); default /config when it holds any")
     args = parser.parse_args(argv)
     settings = load_settings(args.settings)
 
@@ -276,6 +321,10 @@ def main(argv: list[str] | None = None) -> int:
         if unknown:
             parser.error(f"unknown detector: {', '.join(unknown)}")
         detectors = prove.Detectors(args.candidate_dir, args.verdict_dir, names, wait=args.verdict_wait)
+
+    # The consumer's folder: the one named, or /config when it is mounted. An EMPTY folder is a folder
+    # with no lessons, so the consumer's lessons leave the tables: a removed file removes its row.
+    config_dir = args.config or ("/config" if Path("/config").is_dir() else None)
 
     # The key the core host signs its rules with, when it has one. A single host needs none.
     signing_key = Path(os.environ.get("AEGIS_RULES_SIGNING_KEY", "/run/aegisforge/rules-signing-key"))
@@ -303,7 +352,8 @@ def main(argv: list[str] | None = None) -> int:
         signal.signal(signal.SIGTERM, lambda *_: stop.update(now=True))
         while True:
             state = process_once(conn, settings, installer, docker=not args.no_docker,
-                                 allow_unproven=args.allow_unproven, detectors=detectors, signing_key=signing_key)
+                                 allow_unproven=args.allow_unproven, detectors=detectors, signing_key=signing_key,
+                                 config_dir=config_dir)
             if args.once:
                 return 0 if state in (None, "installed") else 1
             if state is None:

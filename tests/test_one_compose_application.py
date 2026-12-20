@@ -278,3 +278,10 @@ def test_rules_reach_another_host_by_its_own_puller_and_intake_only_reads_them()
 def test_nothing_pushes_rules_over_ssh_any_more():
     assert "class Remote" not in (REPO / "tune/install.py").read_text()
     assert "rsync" not in (REPO / "tune/install.py").read_text() + (REPO / "tune/aegis_tune.py").read_text()
+
+
+@needs_docker
+def test_the_consumers_own_folder_is_mounted_read_only_into_the_tuning_script():
+    mount = next(v for v in config()["services"]["tune"]["volumes"] if v["target"] == "/config")
+    assert mount["read_only"] is True and mount["source"] == "aegis-config", "unset, it is an empty volume of its own"
+    assert not any(v["target"] == "/config" and not v.get("read_only") for s in config()["services"].values() for v in s.get("volumes", []))

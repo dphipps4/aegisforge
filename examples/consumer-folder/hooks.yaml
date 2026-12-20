@@ -1,0 +1,10 @@
+# Called by the response ladder. Each request is signed with the secret in secret_file.
+trip:
+  - name: revoke-sessions
+    url: https://product.example.com/internal/security/revoke-sessions
+    secret_file: /run/aegisforge/hook-secret
+    timeout: 10
+release:
+  - name: resume
+    url: https://product.example.com/internal/security/resume
+    secret_file: /run/aegisforge/hook-secret

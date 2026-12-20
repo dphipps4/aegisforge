@@ -1,0 +1,8 @@
+# Our report job reads the password file to map user ids to names.
+- detector: falco
+  slug: report-job-reads-the-password-file
+  title: The nightly report job reading a protected file is normal
+  kind: quiet
+  match: {rule: Read sensitive file untrusted, container: report-job, proc_in: [report]}
+  action: {do: quiet}
+  reason: The report job maps user ids to names once a night. Only that program, in that container.

@@ -288,3 +288,72 @@ def test_when_signing_fails_nothing_is_installed_on_the_core_host_either(tmp_pat
 def test_the_remote_install_mode_is_gone_and_says_what_replaced_it():
     with pytest.raises(SystemExit, match="no longer pushed over SSH"):
         aegis_tune.make_installer({"install": {"mode": "remote"}}, None)
+
+
+def test_the_folders_lessons_reach_the_tables_as_the_consumers_and_leave_with_their_file(env, tmp_path):
+    import shutil
+    from tune import consumer
+    shutil.copytree(ROOT / "examples" / "consumer-folder", tmp_path / "config")
+    admin = env["admin"]
+    count = lambda: admin.execute("SELECT (SELECT count(*) FROM aegis.falco_tuning WHERE origin = 'consumer'), "
+                                  "(SELECT count(*) FROM aegis.crowdsec_tuning WHERE origin = 'consumer')").fetchone()
+    run_id = ask(env)
+    assert tune(["--once", "--no-docker", "--allow-unproven", "--config", str(tmp_path / "config")], tmp_path) == 0
+    row = run_row(env, run_id)
+    assert row["state"] == "installed" and count() == (1, 1)
+    assert "falco/consumer_product.yaml" in installed_files(tmp_path)
+    samples = admin.execute("SELECT count(*) FROM aegis.tuning_sample s JOIN aegis.falco_tuning f ON f.id = s.tuning_id "
+                            "WHERE f.slug = 'report-job-reads-the-password-file'").fetchone()[0]
+    assert samples == 2
+    try:
+        # The file is removed from the folder: its lesson, its samples and its rendered rule go too.
+        (tmp_path / "config/lessons/containers.yaml").rename(tmp_path / "containers.yaml.gone")
+        (tmp_path / "config/samples/containers.json").write_text(
+            '[{"rule_file": "product.xml", "line": "x", "expect": {"rule": "102001", "level": 8}}]')
+        (tmp_path / "config/rules/falco/product.yaml").rename(tmp_path / "product.yaml.gone")
+        ask(env)
+        assert tune(["--once", "--no-docker", "--allow-unproven", "--config", str(tmp_path / "config")], tmp_path) == 0
+        assert count() == (0, 1) and "falco/consumer_product.yaml" not in installed_files(tmp_path)
+        # A malformed folder changes nothing in the tables and the run is refused.
+        (tmp_path / "config/lessons/web.yaml").write_text("- {detector: crowdsec, slug: x1, title: T, kind: trust}\n")
+        refused = ask(env)
+        assert tune(["--once", "--no-docker", "--allow-unproven", "--config", str(tmp_path / "config")], tmp_path) == 1
+        assert run_row(env, refused)["state"] == "refused" and count() == (0, 1)
+    finally:
+        for table in ("falco_tuning", "crowdsec_tuning", "wazuh_tuning"):
+            admin.execute(f"DELETE FROM aegis.tuning_sample WHERE tuning_id IN (SELECT id FROM aegis.{table} WHERE origin = 'consumer')")
+            admin.execute(f"DELETE FROM aegis.{table} WHERE origin = 'consumer'")
+
+
+def test_the_script_can_write_a_consumers_lesson_only_through_the_function_and_never_anothers(env):
+    admin = env["admin"]
+    starter = admin.execute("SELECT slug, title FROM aegis.falco_tuning WHERE origin = 'starter' LIMIT 1").fetchone()
+    lesson = {"slug": starter[0], "title": "Taken over", "kind": "quiet", "match": {}, "action": {}, "reason": "r", "samples": []}
+    with as_role(env, "svc_tune") as tuner:
+        answer = tuner.execute("SELECT aegis.sync_consumer_lessons('falco', %s::jsonb)", (json.dumps([lesson]),)).fetchone()[0]
+        assert answer["refused"] == [starter[0]] and answer["written"] == 0
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            tuner.execute("INSERT INTO aegis.falco_tuning (slug, title, kind, reason, created_by) VALUES ('x', 'x', 'quiet', 'r', 'x')")
+    assert admin.execute("SELECT title FROM aegis.falco_tuning WHERE slug = %s", (starter[0],)).fetchone()[0] == starter[1]
+    with as_role(env, "svc_console") as console:      # the function is the tuning script's alone
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            console.execute("SELECT aegis.sync_consumer_lessons('falco', '[]'::jsonb)")
+
+
+def test_an_emptied_folder_removes_the_consumers_lessons_and_no_folder_leaves_them(env, tmp_path):
+    import shutil
+    shutil.copytree(ROOT / "examples" / "consumer-folder", tmp_path / "config")
+    admin = env["admin"]
+    count = lambda: admin.execute("SELECT count(*) FROM aegis.falco_tuning WHERE origin = 'consumer'").fetchone()[0]
+    try:
+        ask(env)
+        assert tune(["--once", "--no-docker", "--allow-unproven", "--config", str(tmp_path / "config")], tmp_path) == 0 and count() == 1
+        ask(env)        # no folder named: the tables are left as they are
+        assert tune(["--once", "--no-docker", "--allow-unproven"], tmp_path) == 0 and count() == 1
+        (tmp_path / "empty").mkdir()
+        ask(env)
+        assert tune(["--once", "--no-docker", "--allow-unproven", "--config", str(tmp_path / "empty")], tmp_path) == 0 and count() == 0
+    finally:
+        for table in ("falco_tuning", "crowdsec_tuning", "wazuh_tuning"):
+            admin.execute(f"DELETE FROM aegis.tuning_sample WHERE tuning_id IN (SELECT id FROM aegis.{table} WHERE origin = 'consumer')")
+            admin.execute(f"DELETE FROM aegis.{table} WHERE origin = 'consumer'")
