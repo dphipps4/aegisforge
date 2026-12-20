@@ -11,7 +11,8 @@
 #   console   the console
 #   index     the Wazuh indexer and dashboard: optional, and meant to be up only while someone looks
 #
-# A laptop:      docker compose -f deploy/compose/aegisforge.yml --profile host --profile edge --profile core up -d
+# A laptop:      docker compose --profile host --profile edge --profile core up -d   (after an include of
+#                the published file; from a checkout see IMAGES below)
 # Split hosts:   the same file on each, each with its own profiles, and AEGIS_BIND set to that
 #                host's private address so the others can reach it.
 #
@@ -29,8 +30,14 @@
 # FILES, and nothing reloads or tunes a detector through Docker.
 #
 # SECRETS never sit in this file or in the settings file. AEGIS_SECRETS is a folder (or a volume)
-# mounted read-only at /run/aegisforge, and AEGIS_SECRETS_ENV an optional file of variables. A
-# service whose secret is missing starts anyway and says what it lacks.
+# mounted read-only at /run/aegisforge, and each service reads its own files there. A service whose
+# secret is missing starts anyway and says what it lacks. (The console and the dashboard still take
+# an optional file of variables, AEGIS_SECRETS_ENV; a published copy cannot carry that, which is
+# one reason those profiles are not yet for consumers.)
+#
+# IMAGES. Ours default to the released names, at AEGIS_VERSION. This file has no build section, so
+# a published copy needs no checkout. In a checkout, add the build file:
+#   docker compose -f deploy/compose/aegisforge.yml -f deploy/compose/aegisforge.build.yml ... up --build
 #
 # RULES. The tuning script writes one tree into one volume, aegis-rules, and every detector mounts
 # that volume read-only at /rules. Falco loads /rules/falco by itself. The Wazuh manager and
@@ -55,10 +62,7 @@ services:
     # Runs once and exits: it makes the folders of the rule volume and hands them to the tuning
     # script's user. Falco watches a folder for new files only if the folder is there when it
     # starts (measured 2026-12-19), so the folders exist before any detector does.
-    image: ${AEGIS_IMAGE_TUNE:-aegis-tune:local}
-    build:
-      context: ../..
-      dockerfile: deploy/tune.Dockerfile
+    image: ${AEGIS_IMAGE_TUNE:-ghcr.io/dphipps4/aegisforge/tune:${AEGIS_VERSION:-edge}}
     restart: "no"
     mem_limit: 64m
     user: "0"
@@ -103,10 +107,7 @@ services:
 
   wazuh-agent:
     profiles: [host]
-    image: ${AEGIS_IMAGE_WAZUH_AGENT:-aegis-wazuh-agent:local}
-    build:
-      context: ../..
-      dockerfile: deploy/images/wazuh-agent.Dockerfile
+    image: ${AEGIS_IMAGE_WAZUH_AGENT:-ghcr.io/dphipps4/aegisforge/wazuh-agent:${AEGIS_VERSION:-edge}}
     container_name: aegis-wazuh-agent
     restart: unless-stopped
     # MEASURED 2026-12-19: 22 MiB at rest.
@@ -135,7 +136,6 @@ services:
     restart: unless-stopped
     # MEASURED 2026-12-19: 38 MiB at rest.
     mem_limit: 256m
-    env_file: *secrets-env
     # The agent signs in to the engine with the password in crowdsec-agent-password, the same file
     # the engine registers it from. Until that file exists it waits and says so, in place of
     # failing and restarting for ever.
@@ -174,16 +174,15 @@ services:
   # ==== core: one host ===========================================================================
   wazuh-manager:
     profiles: [core]
-    image: ${AEGIS_IMAGE_WAZUH_MANAGER:-aegis-wazuh-manager:local}
-    build:
-      context: ../..
-      dockerfile: deploy/images/wazuh-manager.Dockerfile
+    image: ${AEGIS_IMAGE_WAZUH_MANAGER:-ghcr.io/dphipps4/aegisforge/wazuh-manager:${AEGIS_VERSION:-edge}}
     container_name: aegis-wazuh-manager
     hostname: wazuh-manager
     restart: unless-stopped
     # MEASURED 2026-12-19: 498 MiB at rest with no indexer.
     mem_limit: 1g
-    env_file: *secrets-env
+    # Secret variables (INDEXER_PASSWORD, API_PASSWORD) come from the file wazuh-manager.env in the
+    # secrets folder, read by the image's start script. Not from an env_file: a published copy of
+    # this file cannot carry one.
     environment:
       # Empty means no indexer, and the image then leaves Filebeat off. With the index profile up,
       # set it to https://wazuh.indexer:9200; the password arrives as INDEXER_PASSWORD.
@@ -225,7 +224,6 @@ services:
     container_name: aegis-crowdsec
     restart: unless-stopped
     mem_limit: 256m
-    env_file: *secrets-env
     # Once its local API answers, the engine registers each edge agent named in AEGIS_CROWDSEC_AGENTS
     # with the password in crowdsec-agent-password, so no one registers an agent by hand. Registering
     # again is harmless: it sets the same password.
@@ -233,6 +231,8 @@ services:
       - /bin/bash
       - -c
       - |
+        # Secret variables (the intake token for notifications) from the secrets folder.
+        if [ -s /run/aegisforge/crowdsec.env ]; then set -a; . /run/aegisforge/crowdsec.env; set +a; fi
         pw_file=/run/aegisforge/crowdsec-agent-password
         if [ -s "$$pw_file" ]; then
           (
@@ -284,9 +284,7 @@ services:
   intake:
     profiles: [core]
     # The one door for alerts: Wazuh, Falco and CrowdSec in, every channel out.
-    image: ${AEGIS_IMAGE_INTAKE:-aegis-intake:local}
-    build:
-      context: ../../intake
+    image: ${AEGIS_IMAGE_INTAKE:-ghcr.io/dphipps4/aegisforge/intake:${AEGIS_VERSION:-edge}}
     container_name: aegis-intake
     restart: unless-stopped
     mem_limit: 128m
@@ -315,10 +313,7 @@ services:
     profiles: [tune]
     # Turns your lessons into the detectors' files and proves them. It is not a resident service:
     #   docker compose -f deploy/compose/aegisforge.yml run --rm tune <command>
-    image: ${AEGIS_IMAGE_TUNE:-aegis-tune:local}
-    build:
-      context: ../..
-      dockerfile: deploy/tune.Dockerfile
+    image: ${AEGIS_IMAGE_TUNE:-ghcr.io/dphipps4/aegisforge/tune:${AEGIS_VERSION:-edge}}
     mem_limit: 256m
     cap_drop:
       - ALL
@@ -406,10 +401,7 @@ services:
   # ==== db (server-grade today: TLS on, and every change archived offsite by pgBackRest) =========
   postgres:
     profiles: [db]
-    image: ${AEGIS_IMAGE_POSTGRES:-aegis-postgres:16}
-    build:
-      context: ..
-      dockerfile: postgres.Dockerfile
+    image: ${AEGIS_IMAGE_POSTGRES:-ghcr.io/dphipps4/aegisforge/postgres:${AEGIS_VERSION:-edge}}
     # The ladder execs into this name.
     container_name: aegis-postgres
     restart: unless-stopped
@@ -479,9 +471,7 @@ services:
   # ==== console ==================================================================================
   console:
     profiles: [console]
-    image: ${AEGIS_IMAGE_CONSOLE:-aegis-console:local}
-    build:
-      context: ../../console
+    image: ${AEGIS_IMAGE_CONSOLE:-ghcr.io/dphipps4/aegisforge/console:${AEGIS_VERSION:-edge}}
     container_name: aegis-console
     restart: unless-stopped
     mem_limit: 384m

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Start of the AegisForge Wazuh manager image. Three small jobs, then the upstream image's own init.
+# Start of the AegisForge Wazuh manager image. Four small jobs, then the upstream image's own init.
 # None of them is fatal: a manager that cannot do one still judges events, and says what is missing.
 secrets="${AEGIS_SECRETS_DIR:-/run/aegisforge}"
 
@@ -15,7 +15,12 @@ else
   echo "aegis: no $secrets/wazuh-enroll-password; Wazuh writes a random enrollment password to its log and no agent can join until one is set" >&2
 fi
 
-# 3. No indexer, no Filebeat. With INDEXER_URL empty (a laptop, or a host that keeps the index
+# 3. Secret variables (INDEXER_PASSWORD, API_PASSWORD), when there are any.
+if [ -s "$secrets/wazuh-manager.env" ]; then
+  set -a; . "$secrets/wazuh-manager.env"; set +a
+fi
+
+# 4. No indexer, no Filebeat. With INDEXER_URL empty (a laptop, or a host that keeps the index
 #    profile down) Filebeat would retry a dead address every few seconds for ever.
 if [ -z "${INDEXER_URL:-}" ]; then
   touch /etc/services.d/filebeat/down

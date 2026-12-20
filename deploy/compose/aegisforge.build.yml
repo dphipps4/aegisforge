@@ -1,0 +1,33 @@
+# How AegisForge's own images are built from a checkout. Used WITH aegisforge.yml, never alone:
+#
+#   docker compose -f deploy/compose/aegisforge.yml -f deploy/compose/aegisforge.build.yml \
+#       --profile host --profile edge --profile core up -d --build
+#
+# It is a separate file because a published copy of aegisforge.yml must not ask a consumer, who
+# has no checkout, to build anything. Each image is tagged with the name aegisforge.yml expects.
+
+services:
+  rules-init:
+    build: &tune
+      context: ../..
+      dockerfile: deploy/tune.Dockerfile
+  tune:
+    build: *tune
+  wazuh-agent:
+    build:
+      context: ../..
+      dockerfile: deploy/images/wazuh-agent.Dockerfile
+  wazuh-manager:
+    build:
+      context: ../..
+      dockerfile: deploy/images/wazuh-manager.Dockerfile
+  intake:
+    build:
+      context: ../../intake
+  console:
+    build:
+      context: ../../console
+  postgres:
+    build:
+      context: ..
+      dockerfile: postgres.Dockerfile

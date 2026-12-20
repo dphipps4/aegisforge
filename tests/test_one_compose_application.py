@@ -41,7 +41,7 @@ def problems(resolved):
     found = []
     for name, service in resolved["services"].items():
         image = service.get("image", "")
-        ours = image.startswith("aegis-") and "build" in service
+        ours = image.startswith("ghcr.io/dphipps4/aegisforge/")      # a release resolves these to digests
         if not ours and not re.fullmatch(r"[\w./-]+:[\w.-]+@sha256:[0-9a-f]{64}", image):
             found.append(f"{name}: image {image} is not pinned by tag and digest")
         if not service.get("mem_limit"):
@@ -60,6 +60,8 @@ def problems(resolved):
             inside_checkout = volume.get("type") == "bind" and str(volume.get("source", "")).startswith(str(REPO))
             if inside_checkout and set(service["profiles"]) & PUBLISHABLE:
                 found.append(f"{name}: mounts {volume['source']} from the checkout, so a published copy could not run it")
+        if "build" in service:
+            found.append(f"{name}: has a build section; those belong in aegisforge.build.yml")
     return found
 
 
@@ -86,6 +88,7 @@ def test_the_application_breaks_none_of_its_rules():
     ("- /var/run/docker.sock:/host/var/run/docker.sock:ro", "- /var/run/docker.sock:/host/var/run/docker.sock", "falco: mounts the Docker socket writable"),
     ("  intake:\n    profiles: [core]\n", "  intake:\n", "intake: in no profile"),
     ("      - aegis-intake:/var/lib/aegisforge\n", "      - aegis-intake:/var/lib/aegisforge\n      - ../config/crowdsec/profiles.yaml:/x:ro\n", "intake: mounts"),
+    ("    read_only: true\n    cap_drop:", "    build: {context: ../../intake}\n    read_only: true\n    cap_drop:", "intake: has a build section"),
 ])
 def test_each_rule_fails_when_one_line_breaks_it(old, new, complaint):
     text = APP.read_text()
@@ -97,7 +100,7 @@ def test_each_rule_fails_when_one_line_breaks_it(old, new, complaint):
 def test_no_variable_is_required_and_every_one_is_in_the_example_settings():
     text = APP.read_text()
     assert ":?" not in re.sub(r"#.*", "", text), "a required variable would stop hosts that never run its profile"
-    used = {name for name, _ in re.findall(r"(?<!\$)\$\{([A-Z][A-Z0-9_]*)(:?-[^}]*)?\}", text)}
+    used = set(re.findall(r"(?<!\$)\$\{([A-Z][A-Z0-9_]*)", text))      # a default may hold a variable of its own
     in_env = set(re.findall(r"^(?:# )?([A-Z][A-Z0-9_]*)=", ENV.read_text(), re.M))
     assert used - in_env == set(), f"not in aegisforge.example.env: {sorted(used - in_env)}"
     assert in_env - used == set(), f"in aegisforge.example.env and read by nothing: {sorted(in_env - used)}"
@@ -161,3 +164,35 @@ def test_every_file_the_tuning_script_writes_lands_where_its_detector_reads():
             assert mounts(name).get("/rules", {}).get("read_only"), f"{path}: {name} does not mount the rule volume read-only at /rules"
     assert "rules_files[]=/rules/falco" in services["falco"]["command"], "Falco is not told to load the folder the tuning script writes"
     assert "AEGIS_TUNE_RENDERED" not in APP.read_text(), "a setting nothing reads"
+
+
+@needs_docker
+def test_the_build_file_names_every_image_of_ours_and_nothing_else():
+    command = ["docker", "compose", "-f", str(APP), "-f", str(COMPOSE / "aegisforge.build.yml")] + [a for p in PROFILES for a in ("--profile", p)] + ["config", "--format", "json"]
+    result = subprocess.run(command, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    services = json.loads(result.stdout)["services"]
+    ours = {n for n, s in services.items() if s["image"].startswith("ghcr.io/dphipps4/aegisforge/")}
+    built = {n for n, s in services.items() if "build" in s}
+    assert ours == built, f"ours and not built: {sorted(ours - built)}; built and not ours: {sorted(built - ours)}"
+
+
+def env_file_users(text):
+    """Services in a publishable profile that read an env_file. Read from the text: Compose drops an optional, absent one."""
+    body = text[text.index("\nservices:\n"):text.index("\nconfigs:\n")]
+    found = []
+    for block in re.split(r"\n(?=  [a-z][a-z-]*:\n)", body):
+        name = re.match(r"\s*([a-z][a-z-]*):", block)
+        profiles = re.search(r"^    profiles: \[([^\]]*)\]", block, re.M)
+        if name and profiles and set(re.split(r",\s*", profiles.group(1))) & PUBLISHABLE and re.search(r"^    env_file:", block, re.M):
+            found.append(name.group(1))
+    return found
+
+
+def test_no_service_a_consumer_runs_reads_an_env_file():
+    # Publishing rewrites an env_file line to a file it does not ship, and the include then fails (measured 2026-12-19).
+    text = APP.read_text()
+    assert env_file_users(text) == []
+    old = "    read_only: true\n    cap_drop:"
+    assert text.count(old) == 1
+    assert env_file_users(text.replace(old, "    env_file: *secrets-env\n" + old)) == ["intake"]
