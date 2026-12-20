@@ -1,0 +1,78 @@
+# The quick start: a stand-in for YOUR product, with AegisForge added the way you would add it.
+#
+# "Your product" here is one Postgres. Everything else comes from the one `include:` below. A real
+# product keeps its own compose file as it is and adds a second one like this beside it.
+#
+#   docker compose run --rm setup                                              # secrets and tables, once
+#   docker compose --profile host --profile edge --profile core up -d --build  # the detectors
+#
+# docs/quick-start.md walks through it.
+name: quick-start
+
+include:
+  # From a checkout, as here: the application and the file that builds its images.
+  # From a release, with no checkout, the same thing is one line:
+  #   - path: oci://ghcr.io/dphipps4/aegisforge/compose:1.0.0
+  #     env_file: aegisforge.env
+  - path:
+      - ../../deploy/compose/aegisforge.yml
+      - ../../deploy/compose/aegisforge.build.yml
+    env_file: aegisforge.env
+
+services:
+  # YOUR PRODUCT'S DATABASE. AegisForge keeps its tables in a database of its own inside it, named
+  # aegis; it touches nothing of yours. The one thing added for AegisForge is the network aegis-db.
+  postgres:
+    image: postgres:16@sha256:ecbbbb0453093dc78b6b392958709fe7a7c631c1e860f0123ef4938c2c5246ea
+    container_name: quick-start-postgres
+    restart: unless-stopped
+    mem_limit: 256m
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/aegisforge/postgres-password
+    networks:
+      - aegis-db
+    volumes:
+      - quick-start-db:/var/lib/postgresql/data
+      - aegis-secrets:/run/aegisforge:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    depends_on:
+      secrets:
+        condition: service_completed_successfully
+
+  # ONCE: the few secret files AegisForge reads, made at random into the secrets volume. A file that
+  # exists is kept. On a server these come from wherever your secrets already come from.
+  secrets:
+    image: postgres:16@sha256:ecbbbb0453093dc78b6b392958709fe7a7c631c1e860f0123ef4938c2c5246ea
+    user: "0"
+    network_mode: none
+    mem_limit: 64m
+    entrypoint: ["sh", "/setup/secrets.sh"]
+    volumes:
+      - aegis-secrets:/run/aegisforge
+      - ./setup:/setup:ro
+
+  # ONCE: the aegis tables, the starter lessons, and a password for each of AegisForge's two logins.
+  # Run it with `docker compose run --rm setup`; it starts the two services above first.
+  setup:
+    profiles: [setup]
+    image: postgres:16@sha256:ecbbbb0453093dc78b6b392958709fe7a7c631c1e860f0123ef4938c2c5246ea
+    mem_limit: 64m
+    entrypoint: ["sh", "/setup/tables.sh"]
+    networks:
+      - aegis-db
+    volumes:
+      - aegis-secrets:/run/aegisforge:ro
+      - ./setup:/setup:ro
+      # The three SQL files. With no checkout the tuning image prints the same three:
+      #   docker compose --profile tune run --rm tune schema
+      - ../../db:/db:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  quick-start-db:

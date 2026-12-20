@@ -296,10 +296,30 @@ def prove_folder(argv: list[str]) -> int:
     return 0 if outcome["state"] == "installed" else 1
 
 
+SCHEMA_FILES = ("schema.sql", "roles.sql", "seed_tuning.sql")
+
+
+def print_schema(out=None) -> int:
+    """The tables, the roles and the starter lessons as SQL on standard output, in the order they are
+    run, for a consumer who has the image and no checkout:  ... run --rm tune schema | psql -d aegis
+    Every statement can be run again. Needs no database and no secret."""
+    out = sys.stdout if out is None else out
+    folder = Path(__file__).resolve().parents[1] / "db"
+    missing = [name for name in SCHEMA_FILES if not (folder / name).is_file()]
+    if missing:
+        print(f"aegis: {', '.join(missing)} not found in {folder}", file=sys.stderr)
+        return 1
+    for name in SCHEMA_FILES:
+        out.write(f"-- ==== {name} ====\n{(folder / name).read_text().rstrip()}\n\n")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["prove"]:
         return prove_folder(argv[1:])
+    if argv[:1] == ["schema"]:
+        return print_schema()
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--once", action="store_true")

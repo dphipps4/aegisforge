@@ -1,0 +1,10 @@
+[
+  {"lesson": "our-database-health-check", "kind": "ours",
+   "line": {"container.name": "quick-start-postgres", "fd.name": "/etc/shadow", "proc.name": "pg_isready"},
+   "expect": {"quiet": true, "level": 3},
+   "note": "The health check."},
+  {"lesson": "our-database-health-check", "kind": "neighbor",
+   "line": {"container.name": "quick-start-postgres", "fd.name": "/etc/shadow", "proc.name": "cat"},
+   "expect": {"rule": "Read sensitive file untrusted", "level": 0, "alarms": true},
+   "note": "Any other program in the database container still alarms."}
+]

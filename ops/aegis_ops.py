@@ -11,9 +11,11 @@ here names a host: every name is a setting with a default.
     AEGIS_MANAGER_CONTAINER   aegis-wazuh-manager      AEGIS_FALCO_CONTAINER      aegis-falco
     AEGIS_CROWDSEC_CONTAINER  aegis-crowdsec           AEGIS_CROWDSEC_AGENT_CONTAINER  aegis-crowdsec-agent
     AEGIS_INTAKE_CONTAINER    aegis-intake
-    AEGIS_WATCHED_ETC         the settings folder the Wazuh agent watches, as this host sees it   (/etc)
-    AEGIS_WEB_LOGS            the web-log folder CrowdSec reads, as this host sees it; unset: the web probe is skipped
-    AEGIS_WEB_LOGS may be a folder or a Docker volume's full name: what was given to the compose file.
+    AEGIS_AGENT_CONTAINER     aegis-wazuh-agent
+    AEGIS_WATCHED_ETC         the settings folder the Wazuh agent watches, as this host sees it
+    AEGIS_WEB_LOGS            the web-log folder CrowdSec reads, as this host sees it, or a Docker volume's full name
+    Both are found by themselves when unset: they are read from what the running agent containers
+    mount. With no agent running here, the watched folder is /etc and the web probe is skipped.
     AEGIS_FALCO_EVENTS        the file Falco writes its events to, inside its container           (/var/log/aegisforge/falco.json)
     AEGIS_DRILL_WAIT          seconds a detector has to answer                                    (300)
     AEGIS_COMPOSE             the compose command of this host's AegisForge                      (docker compose)
@@ -68,8 +70,8 @@ class Stack:
         self.crowdsec = get("AEGIS_CROWDSEC_CONTAINER", "aegis-crowdsec")
         self.crowdsec_agent = get("AEGIS_CROWDSEC_AGENT_CONTAINER", "aegis-crowdsec-agent")
         self.intake = get("AEGIS_INTAKE_CONTAINER", "aegis-intake")
-        self.watched = Path(get("AEGIS_WATCHED_ETC", "/etc"))
-        self.web_logs = get("AEGIS_WEB_LOGS", "")
+        self.agent = get("AEGIS_AGENT_CONTAINER", "aegis-wazuh-agent")
+        self._watched, self._web_logs = get("AEGIS_WATCHED_ETC", ""), get("AEGIS_WEB_LOGS", "")
         self.falco_events = get("AEGIS_FALCO_EVENTS", "/var/log/aegisforge/falco.json")
         try:
             self.wait = max(1, int(get("AEGIS_DRILL_WAIT", "300")))
@@ -78,6 +80,34 @@ class Stack:
 
     def docker(self, *argv: str, timeout: int = 60) -> tuple[int, str]:
         return self.run(["docker", *argv], timeout)
+
+    def mounted_at(self, container: str, inside: str) -> str:
+        """What `container` mounts at `inside`, as this host names it: a volume's name or a folder's
+        path. Empty when the container is not here or mounts nothing there."""
+        code, out = self.docker("inspect", "--format", "{{json .Mounts}}", container)
+        try:
+            mounts = json.loads(out.strip().splitlines()[-1]) if code == 0 else []
+        except (ValueError, IndexError):
+            return ""
+        for mount in mounts if isinstance(mounts, list) else []:
+            if isinstance(mount, dict) and mount.get("Destination") == inside:
+                if mount.get("Type") == "volume":
+                    return str(mount.get("Name") or "")
+                # Docker Desktop reports a folder of the Mac under /host_mnt; this host knows it without.
+                return str(mount.get("Source") or "").removeprefix("/host_mnt")
+        return ""
+
+    @property
+    def watched(self) -> Path:
+        if not self._watched:
+            self._watched = self.mounted_at(self.agent, "/host/etc") or "/etc"
+        return Path(self._watched)
+
+    @property
+    def web_logs(self) -> str:
+        if not self._web_logs:
+            self._web_logs = self.mounted_at(self.crowdsec_agent, "/logs/web")
+        return self._web_logs
 
     def running(self, name: str) -> bool:
         code, out = self.docker("inspect", "--format", "{{.State.Running}}", name)

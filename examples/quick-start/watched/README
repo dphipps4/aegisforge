@@ -1,0 +1,2 @@
+This folder stands for your server's settings folder (/etc). The Wazuh agent watches it, and
+`aegis trace` and `aegis drill attack` put one harmless canary file here and take it away again.

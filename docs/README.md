@@ -4,9 +4,9 @@ Read them in this order the first time. Each is written to be followed cold.
 
 ## Start
 
-1. [What it is and how the parts fit](architecture.md): three servers, what runs on each, what talks to what.
-2. [Quick start](quick-start.md): from nothing to a watched product.
-3. [Add it to a product you already run](add-to-your-product.md): for a product that uses Postgres.
+1. [Quick start](quick-start.md): on a laptop, from nothing to three detectors, a drill and your first lesson.
+2. [Add it to a product you already run](add-to-your-product.md): one include, one folder, a few secret files.
+3. [What it is and how the parts fit](architecture.md): what runs where, and what talks to what.
 
 ## Sign-in and credentials
 
@@ -19,6 +19,7 @@ Read them in this order the first time. Each is written to be followed cold.
 7. [The three detectors](detectors.md): what CrowdSec, Falco and Wazuh each watch, and where each runs.
 8. [Tuning](tuning.md): lessons, examples, the floors, and the script that proves and installs them.
 9. [Quiet builds](quiet-builds.md): why a deploy raises no alarm, and how that is proved.
+9a. [The scanner](scan.md): a sealed reader of scripts and rule files that reports and decides nothing.
 
 ## Response and recovery
 
@@ -28,7 +29,7 @@ Read them in this order the first time. Each is written to be followed cold.
 
 ## Reference
 
-13. [Configuration](configuration.md): every setting, where it lives, its default.
+13. [Configuration](configuration.md): every setting, every secret file, every profile, and its default.
 14. [Behavior](behavior.md): what the system does in each situation, including when a part of it is down.
 15. [Roadmap](roadmap.md): Hetzner, then AWS, then Kubernetes on AWS, Google Cloud and Azure.
 
