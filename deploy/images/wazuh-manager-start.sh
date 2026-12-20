@@ -1,0 +1,24 @@
+#!/bin/bash
+# Start of the AegisForge Wazuh manager image. Three small jobs, then the upstream image's own init.
+# None of them is fatal: a manager that cannot do one still judges events, and says what is missing.
+secrets="${AEGIS_SECRETS_DIR:-/run/aegisforge}"
+
+# 1. Intake's integration script, with the owner and mode Wazuh requires.
+install -m 0750 -o root -g wazuh /wazuh-integrations-stage/custom-aegis /wazuh-integrations-stage/custom-aegis.py /var/ossec/integrations/ 2>/dev/null \
+  || echo "aegis: could not install the intake integration; alerts will not reach intake" >&2
+
+# 2. The enrollment password, so only an agent that knows it can join. The upstream init copies
+#    everything under /wazuh-config-mount into place.
+if [ -s "$secrets/wazuh-enroll-password" ]; then
+  install -m 0640 -o root -g wazuh "$secrets/wazuh-enroll-password" /wazuh-config-mount/etc/authd.pass
+else
+  echo "aegis: no $secrets/wazuh-enroll-password; Wazuh writes a random enrollment password to its log and no agent can join until one is set" >&2
+fi
+
+# 3. No indexer, no Filebeat. With INDEXER_URL empty (a laptop, or a host that keeps the index
+#    profile down) Filebeat would retry a dead address every few seconds for ever.
+if [ -z "${INDEXER_URL:-}" ]; then
+  touch /etc/services.d/filebeat/down
+fi
+
+exec /init
