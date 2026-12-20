@@ -24,10 +24,7 @@ services:
   intake:
     build:
       context: ../../intake
-  console:
-    build:
-      context: ../../console
-  postgres:
-    build:
-      context: ..
-      dockerfile: postgres.Dockerfile
+
+# The console and Postgres are built the same way once aegisforge.server.yml is in use; their build
+# sections are in aegisforge.server.build.yml, because a build section for a service this
+# combination does not have would be an error.

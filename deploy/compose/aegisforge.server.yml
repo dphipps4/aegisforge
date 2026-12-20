@@ -1,0 +1,228 @@
+# The server-grade services: Vault, Postgres for the aegis tables, the console, and the Wazuh
+# indexer and dashboard. Used WITH aegisforge.yml, from a checkout:
+#
+#   docker compose -f deploy/compose/aegisforge.yml -f deploy/compose/aegisforge.server.yml \
+#       -f deploy/compose/aegisforge.build.yml --profile core --profile vault --profile db up -d
+#
+#   vault     every credential              (leave it out if you have Vault already)
+#   db        Postgres for the aegis tables (leave it out if AegisForge uses your Postgres)
+#   console   the console
+#   index     the Wazuh indexer and dashboard: optional, and meant to be up only while someone looks
+#
+# They are not in aegisforge.yml because a consumer cannot run them from an include yet: each wants
+# certificates, a file from this checkout, or an optional file of secret variables, and publishing
+# breaks on all three. They move into the main file as each is made to run without them.
+
+x-secrets-env: &secrets-env
+  - path: ${AEGIS_SECRETS_ENV:-/run/aegisforge/aegisforge.env}
+    required: false
+
+services:
+  # ==== vault (server-grade today: it wants certificates under AEGIS_TLS_DIR) ====================
+  vault:
+    profiles: [vault]
+    image: hashicorp/vault:1.18@sha256:750bb37c1638fa194ab37053a81618c61bb0491ddec6fccac87c07a8e6cd8166
+    container_name: aegis-vault
+    restart: unless-stopped
+    # IPC_LOCK memory counts against the cap.
+    mem_limit: 256m
+    cap_add:
+      - IPC_LOCK
+    command: vault server -config=/vault/config/vault.hcl
+    environment:
+      VAULT_ADDR: "https://127.0.0.1:8200"
+      VAULT_CACERT: "/vault/tls/server.crt"
+    ports:
+      - { host_ip: "${AEGIS_BIND:-127.0.0.1}", published: "8200", target: 8200 }
+    volumes:
+      - aegis-vault-file:/vault/file
+      - ../config/vault/vault.hcl:/vault/config/vault.hcl:ro
+      - ${AEGIS_TLS_DIR:-/etc/aegisforge/tls}/vault:/vault/tls:ro
+      # The audit log. A SIBLING of the secrets path, never inside it: a Wazuh rule watches the
+      # secrets folder and a log that changes on every request must not live under it.
+      - aegis-vault-audit:/vault/logs
+    healthcheck:
+      # A sealed Vault (exit code 2) still counts as healthy: it is up and waiting for the operator.
+      test: ["CMD-SHELL", "vault status >/dev/null 2>&1; rc=$$?; [ $$rc -eq 0 ] || [ $$rc -eq 2 ]"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # ==== db (server-grade today: TLS on, and every change archived offsite by pgBackRest) =========
+  postgres:
+    profiles: [db]
+    image: ${AEGIS_IMAGE_POSTGRES:-ghcr.io/dphipps4/aegisforge/postgres:${AEGIS_VERSION:-edge}}
+    # The ladder execs into this name.
+    container_name: aegis-postgres
+    restart: unless-stopped
+    stop_grace_period: 60s
+    mem_limit: 1536m
+    shm_size: 256mb
+    env_file:
+      - path: /run/aegisforge/pgbackrest.env
+        required: false
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/aegisforge/postgres-superuser
+      POSTGRES_DB: ${POSTGRES_DB:-app}
+      PGDATA: /var/lib/postgresql/data/pgdata
+      PGBACKREST_STANZA: aegis
+      PGBACKREST_REPO1_SFTP_HOST: ${PGBACKREST_REPO1_SFTP_HOST:-backups.invalid}
+      PGBACKREST_REPO1_SFTP_HOST_USER: ${PGBACKREST_REPO1_SFTP_HOST_USER:-aegis-backups}
+      PGBACKREST_REPO1_SFTP_HOST_PORT: ${PGBACKREST_REPO1_SFTP_HOST_PORT:-23}
+      PGBACKREST_REPO1_SFTP_HOST_FINGERPRINT: ${PGBACKREST_REPO1_SFTP_HOST_FINGERPRINT:-unset}
+      PGBACKREST_REPO1_PATH: ${PGBACKREST_REPO1_PATH:-/home/aegis-backups}
+    command:
+      - postgres
+      - -c
+      - hba_file=/etc/postgresql/pg_hba.conf
+      - -c
+      - ssl=on
+      - -c
+      - ssl_cert_file=/etc/postgresql/certs/server.crt
+      - -c
+      - ssl_key_file=/etc/postgresql/certs/server.key
+      - -c
+      - password_encryption=scram-sha-256
+      - -c
+      - archive_mode=on
+      - -c
+      - archive_command=pgbackrest --stanza=aegis archive-push %p
+      - -c
+      - archive_timeout=300
+      - -c
+      - wal_level=replica
+      - -c
+      - shared_buffers=512MB
+      - -c
+      - effective_cache_size=1GB
+      - -c
+      - log_line_prefix=%m [%p] %u@%d
+      - -c
+      - log_connections=on
+    ports:
+      - { host_ip: "${AEGIS_BIND:-127.0.0.1}", published: "5432", target: 5432 }
+    volumes:
+      - ${AEGIS_SECRETS:-aegis-secrets}:/run/aegisforge:ro
+      - aegis-postgres:/var/lib/postgresql/data
+      - ../config/postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+      - ../config/pgbackrest.conf:/etc/pgbackrest/pgbackrest.conf:ro
+      - ../../db/schema.sql:/docker-entrypoint-initdb.d/10-schema.sql:ro
+      - ../../db/roles.sql:/docker-entrypoint-initdb.d/20-roles.sql:ro
+      - ../config/postgres/30-vaultadmin.sh:/docker-entrypoint-initdb.d/30-vaultadmin.sh:ro
+      - ${AEGIS_TLS_DIR:-/etc/aegisforge/tls}/postgres:/etc/postgresql/certs:ro
+      - aegis-pgbackrest-spool:/var/spool/pgbackrest
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # ==== console ==================================================================================
+  console:
+    profiles: [console]
+    image: ${AEGIS_IMAGE_CONSOLE:-ghcr.io/dphipps4/aegisforge/console:${AEGIS_VERSION:-edge}}
+    container_name: aegis-console
+    restart: unless-stopped
+    mem_limit: 384m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    env_file: *secrets-env
+    environment:
+      PORT: "3000"
+      DB_HOST: ${AEGIS_DB_HOST:-postgres}
+      DB_PORT: "5432"
+      DB_NAME: ${POSTGRES_DB:-app}
+      DB_SSLMODE: ${AEGIS_DB_SSLMODE:-verify-ca}
+      DB_SSLROOTCERT: /etc/aegisforge/tls/ca.crt
+      VAULT_ADDR: ${AEGIS_VAULT_ADDR:-https://vault:8200}
+      VAULT_CACERT: /etc/aegisforge/tls/ca.crt
+      VAULT_DB_ROLE: svc_console
+      VAULT_CREDENTIAL_DIR: /run/aegisforge/vault/svc_console
+      PUBLIC_URL: ${AEGIS_CONSOLE_URL:-http://127.0.0.1:3000}
+      GOOGLE_ALLOWED_DOMAIN: ${GOOGLE_ALLOWED_DOMAIN:-}
+    ports:
+      # For people, never the address other hosts use. Put your own web server in front of it to
+      # reach it by name.
+      - { host_ip: "${AEGIS_BIND_ADMIN:-127.0.0.1}", published: "3000", target: 3000 }
+    volumes:
+      - ${AEGIS_SECRETS:-aegis-secrets}:/run/aegisforge:ro
+      - ${AEGIS_TLS:-aegis-tls}:/etc/aegisforge/tls:ro
+
+  # ==== index (server-grade today; optional, and meant to be up only while someone looks) ========
+  wazuh-indexer:
+    profiles: [index]
+    image: wazuh/wazuh-indexer:4.14.8@sha256:929179d223dc44e40c2e5c8bdbd1df19c6f68ab8f4ac255dfce98d92ee831a17
+    container_name: aegis-wazuh-indexer
+    hostname: wazuh.indexer
+    restart: unless-stopped
+    # 3 GB with a 1.5 GB heap. The indexer wants no more than half of the memory it may use for its
+    # heap, and the rest as page cache. Raise only with evidence.
+    mem_limit: 3g
+    environment:
+      OPENSEARCH_JAVA_OPTS: "-Xms1536m -Xmx1536m"
+      bootstrap.memory_lock: "true"
+    ulimits:
+      memlock: { soft: -1, hard: -1 }
+      nofile: { soft: 65536, hard: 65536 }
+    # NO published port. The manager's Filebeat and the dashboard reach it over this network.
+    #
+    # MOUNT PATHS COME FROM UPSTREAM. Getting a path wrong is not a visible mount error: the
+    # container starts on its BUNDLED DEFAULTS, including demonstration certificates, so every file
+    # you inspect looks right while the security tool fails against a CA it was never shown.
+    volumes:
+      - aegis-wazuh-indexer:/var/lib/wazuh-indexer
+      - ${AEGIS_TLS_DIR:-/etc/aegisforge/tls}/wazuh/wazuh.indexer.pem:/usr/share/wazuh-indexer/config/certs/wazuh.indexer.pem:ro
+      - ${AEGIS_TLS_DIR:-/etc/aegisforge/tls}/wazuh/wazuh.indexer-key.pem:/usr/share/wazuh-indexer/config/certs/wazuh.indexer.key:ro
+      - ${AEGIS_TLS_DIR:-/etc/aegisforge/tls}/wazuh/root-ca.pem:/usr/share/wazuh-indexer/config/certs/root-ca.pem:ro
+      - ${AEGIS_TLS_DIR:-/etc/aegisforge/tls}/wazuh/admin.pem:/usr/share/wazuh-indexer/config/certs/admin.pem:ro
+      - ${AEGIS_TLS_DIR:-/etc/aegisforge/tls}/wazuh/admin-key.pem:/usr/share/wazuh-indexer/config/certs/admin-key.pem:ro
+      - ../config/wazuh/wazuh-indexer.yml:/usr/share/wazuh-indexer/config/opensearch.yml:ro
+      # Read only when the security tool applies the Google sign-in domains; inert otherwise.
+      - ../config/wazuh/oidc:/usr/share/wazuh-indexer/config/oidc:ro
+    networks:
+      default:
+        aliases: [wazuh.indexer]
+
+  wazuh-dashboard:
+    profiles: [index]
+    image: wazuh/wazuh-dashboard:4.14.8@sha256:b8e3d43711f29596dad12051a548abd0ed84692544f451d14ac2fc0c0b6a85c8
+    container_name: aegis-wazuh-dashboard
+    restart: unless-stopped
+    mem_limit: 1g
+    depends_on:
+      - wazuh-indexer
+    env_file: *secrets-env
+    environment:
+      INDEXER_URL: https://wazuh.indexer:9200
+      INDEXER_USERNAME: admin
+      DASHBOARD_USERNAME: kibanaserver
+      WAZUH_API_URL: https://wazuh.manager
+      API_USERNAME: wazuh-wui
+      # Google sign-in. The id and secret arrive from AEGIS_SECRETS_ENV, never from here.
+      WAZUH_OIDC_BASE_URL: ${WAZUH_OIDC_BASE_URL:-https://127.0.0.1}
+    volumes:
+      - ${AEGIS_TLS_DIR:-/etc/aegisforge/tls}/wazuh/wazuh.dashboard.pem:/usr/share/wazuh-dashboard/certs/wazuh-dashboard.pem:ro
+      - ${AEGIS_TLS_DIR:-/etc/aegisforge/tls}/wazuh/wazuh.dashboard-key.pem:/usr/share/wazuh-dashboard/certs/wazuh-dashboard-key.pem:ro
+      - ${AEGIS_TLS_DIR:-/etc/aegisforge/tls}/wazuh/root-ca.pem:/usr/share/wazuh-dashboard/certs/root-ca.pem:ro
+      # opensearch_dashboards.oidc.yml for Google sign-in (the default), or opensearch_dashboards.yml
+      # for password sign-in only.
+      - ../config/wazuh/${DASHBOARD_CONFIG:-opensearch_dashboards.oidc.yml}:/usr/share/wazuh-dashboard/config/opensearch_dashboards.yml:ro
+      - aegis-wazuh-dashboard:/usr/share/wazuh-dashboard/data/wazuh/config
+    networks:
+      default:
+        aliases: [wazuh.dashboard]
+    ports:
+      # For people only. The dashboard is a large third-party application and stays off the internet.
+      - { host_ip: "${AEGIS_BIND_ADMIN:-127.0.0.1}", published: "5601", target: 5601 }
+
+volumes:
+  aegis-wazuh-indexer:
+  aegis-wazuh-dashboard:
+  aegis-vault-file:
+  aegis-vault-audit:
+  aegis-postgres:
+  aegis-pgbackrest-spool:

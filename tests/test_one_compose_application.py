@@ -13,11 +13,13 @@ REPO = Path(__file__).resolve().parents[1]
 COMPOSE = REPO / "deploy" / "compose"
 APP = COMPOSE / "aegisforge.yml"
 ENV = COMPOSE / "aegisforge.example.env"
-PROFILES = ("host", "edge", "core", "tune", "ntfy", "vault", "db", "console", "index")
+PROFILES = ("host", "edge", "core", "tune", "ntfy")
+SERVER = COMPOSE / "aegisforge.server.yml"
+SERVER_PROFILES = ("vault", "db", "console", "index")
 # The sets the documents name: each profile alone, a laptop, a laptop with its extras, everything.
-COMBINATIONS = [(p,) for p in PROFILES] + [("host", "edge", "core"), ("host", "edge", "core", "ntfy", "console"), PROFILES]
-# The profiles a published copy of this file must be able to run: nothing in them may come from a checkout.
-PUBLISHABLE = {"host", "edge", "core", "tune", "ntfy"}
+COMBINATIONS = [(p,) for p in PROFILES] + [("host", "edge", "core"), ("host", "edge", "core", "ntfy"), PROFILES]
+# Everything in the main file is for a consumer: nothing in it may come from a checkout.
+PUBLISHABLE = set(PROFILES)
 needs_docker = pytest.mark.skipif(shutil.which("docker") is None, reason="docker is not installed")
 
 
@@ -101,6 +103,7 @@ def test_no_variable_is_required_and_every_one_is_in_the_example_settings():
     text = APP.read_text()
     assert ":?" not in re.sub(r"#.*", "", text), "a required variable would stop hosts that never run its profile"
     used = set(re.findall(r"(?<!\$)\$\{([A-Z][A-Z0-9_]*)", text))      # a default may hold a variable of its own
+    used |= set(re.findall(r"(?<!\$)\$\{([A-Z][A-Z0-9_]*)", SERVER.read_text()))
     in_env = set(re.findall(r"^(?:# )?([A-Z][A-Z0-9_]*)=", ENV.read_text(), re.M))
     assert used - in_env == set(), f"not in aegisforge.example.env: {sorted(used - in_env)}"
     assert in_env - used == set(), f"in aegisforge.example.env and read by nothing: {sorted(in_env - used)}"
@@ -168,10 +171,7 @@ def test_every_file_the_tuning_script_writes_lands_where_its_detector_reads():
 
 @needs_docker
 def test_the_build_file_names_every_image_of_ours_and_nothing_else():
-    command = ["docker", "compose", "-f", str(APP), "-f", str(COMPOSE / "aegisforge.build.yml")] + [a for p in PROFILES for a in ("--profile", p)] + ["config", "--format", "json"]
-    result = subprocess.run(command, capture_output=True, text=True)
-    assert result.returncode == 0, result.stderr
-    services = json.loads(result.stdout)["services"]
+    services = whole()["services"]
     ours = {n for n, s in services.items() if s["image"].startswith("ghcr.io/dphipps4/aegisforge/")}
     built = {n for n, s in services.items() if "build" in s}
     assert ours == built, f"ours and not built: {sorted(ours - built)}; built and not ours: {sorted(built - ours)}"
@@ -196,3 +196,26 @@ def test_no_service_a_consumer_runs_reads_an_env_file():
     old = "    read_only: true\n    cap_drop:"
     assert text.count(old) == 1
     assert env_file_users(text.replace(old, "    env_file: *secrets-env\n" + old)) == ["intake"]
+
+
+def whole(env=None):
+    """Every file together, as a checkout uses them."""
+    files = [APP, SERVER, COMPOSE / "aegisforge.build.yml", COMPOSE / "aegisforge.server.build.yml"]
+    command = (["docker", "compose"] + [a for f in files for a in ("-f", str(f))]
+               + [a for p in PROFILES + SERVER_PROFILES for a in ("--profile", p)] + ["config", "--format", "json"])
+    result = subprocess.run(command, capture_output=True, text=True, env=env)
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+@needs_docker
+def test_the_server_grade_services_keep_the_same_rules_with_no_variable_set():
+    env = {"PATH": subprocess.os.environ["PATH"], "HOME": subprocess.os.environ.get("HOME", "/")}
+    resolved = whole(env=env)
+    assert {"vault", "postgres", "console", "wazuh-indexer", "wazuh-dashboard"} <= set(resolved["services"])
+    # Pins, limits, profiles, loopback and the socket rule hold for them too. Mounts from the checkout
+    # and build sections are what keeps them out of the main file, so those two lines are set aside.
+    found = [p for p in problems(resolved) if "has a build section" not in p]
+    assert found == [], found
+    for name in ("vault", "postgres", "console", "wazuh-indexer", "wazuh-dashboard"):
+        assert set(resolved["services"][name]["profiles"]) <= set(SERVER_PROFILES), name
