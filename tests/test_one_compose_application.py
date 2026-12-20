@@ -3,6 +3,8 @@ import json
 import re
 import shutil
 import subprocess
+import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -20,19 +22,18 @@ needs_docker = pytest.mark.skipif(shutil.which("docker") is None, reason="docker
 
 
 def config(text=None, env=None, profiles=PROFILES):
-    """The application as Compose itself resolves it. `text` checks an altered copy, written beside the real file."""
-    path = APP
-    if text is not None:
-        path = COMPOSE / ".altered-for-a-test.yml"
-        path.write_text(text)
-    try:
-        command = ["docker", "compose", "-f", str(path)] + [a for p in profiles for a in ("--profile", p)] + ["config", "--format", "json"]
+    """The application as Compose itself resolves it. `text` checks an altered copy, kept outside the checkout."""
+    with tempfile.TemporaryDirectory() as scratch:
+        path = APP
+        if text is not None:
+            path = Path(scratch) / "altered.yml"
+            path.write_text(text)
+        # Relative paths are read from the real file's folder whichever copy is checked.
+        command = (["docker", "compose", "--project-directory", str(COMPOSE), "-f", str(path)]
+                   + [a for p in profiles for a in ("--profile", p)] + ["config", "--format", "json"])
         result = subprocess.run(command, capture_output=True, text=True, env=env)
         assert result.returncode == 0, result.stderr
         return json.loads(result.stdout)
-    finally:
-        if text is not None:
-            path.unlink()
 
 
 def problems(resolved):
@@ -79,8 +80,8 @@ def test_the_application_breaks_none_of_its_rules():
 @pytest.mark.parametrize("old, new, complaint", [
     ("image: binwiederhier/ntfy:v2.14.0@sha256:5a051798d14138c3ecb12c038652558ab6a077e1aceeb867c151cbf5fa8451ef", "image: binwiederhier/ntfy:v2.14.0", "ntfy: image binwiederhier/ntfy:v2.14.0 is not pinned"),
     ("    mem_limit: 128m\n    command: serve", "    command: serve", "ntfy: no memory limit"),
-    ('- "${AEGIS_BIND:-127.0.0.1}:8480:8480"', '- "8480:8480"', "intake: port 8480 is published on every address"),
-    ('- "${AEGIS_BIND:-127.0.0.1}:8480:8480"', '- "0.0.0.0:8480:8480"', "intake: port 8480 is published on 0.0.0.0"),
+    ('- { host_ip: "${AEGIS_BIND:-127.0.0.1}", published: "8480", target: 8480 }', '- { published: "8480", target: 8480 }', "intake: port 8480 is published on every address"),
+    ('- { host_ip: "${AEGIS_BIND:-127.0.0.1}", published: "8480", target: 8480 }', '- { host_ip: "0.0.0.0", published: "8480", target: 8480 }', "intake: port 8480 is published on 0.0.0.0"),
     ("      - aegis-intake:/var/lib/aegisforge\n", "      - aegis-intake:/var/lib/aegisforge\n      - /var/run/docker.sock:/var/run/docker.sock:ro\n", "intake: mounts the Docker socket"),
     ("- /var/run/docker.sock:/host/var/run/docker.sock:ro", "- /var/run/docker.sock:/host/var/run/docker.sock", "falco: mounts the Docker socket writable"),
     ("  intake:\n    profiles: [core]\n", "  intake:\n", "intake: in no profile"),
@@ -127,3 +128,36 @@ def test_the_thin_images_start_from_pinned_images_and_carry_their_settings():
         assert f"COPY {setting} /wazuh-config-mount/etc/ossec.conf" in text, name
     agent = (REPO / "deploy" / "config" / "wazuh" / "agent.ossec.conf").read_text()
     assert '<directories realtime="yes">/host/etc</directories>' in agent and "<location>/var/log/aegisforge/falco.json</location>" in agent
+
+
+@needs_docker
+def test_the_application_can_be_published():
+    """The whole point of one file: a consumer includes it by version. A dry run pushes nothing."""
+    result = subprocess.run(["docker", "compose", "--dry-run", "-f", str(APP), "publish", "-y", "registry.invalid/aegisforge/compose:0.0.0-test"],
+                            capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    assert result.returncode == 0 and "published" in result.stdout + result.stderr, (result.stdout + result.stderr)[-600:]
+
+
+def test_no_port_is_written_as_one_string():
+    # Compose's publish refuses a port string that holds a variable ("expected a map or struct"); a map is accepted.
+    assert not re.search(r'^\s+- "[^"\n]*:\d+:\d+"', APP.read_text(), re.M)
+
+
+@needs_docker
+def test_every_file_the_tuning_script_writes_lands_where_its_detector_reads():
+    sys.path.insert(0, str(REPO))
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from test_tune_support import seed_lessons
+    from tune import render
+    services = config()["services"]
+    mounts = lambda name: {v["target"]: v for v in services[name].get("volumes", []) if v.get("source") == "aegis-rules"}
+    # The tuning script writes the rendered tree, as rendered, into the one rule volume.
+    assert list(mounts("tune")) == ["/rules"] and not mounts("tune")["/rules"].get("read_only")
+    readers = {"falco": ["falco"], "wazuh": ["wazuh-manager"], "crowdsec": ["crowdsec", "crowdsec-agent"]}
+    for path in render.render_all(seed_lessons()):
+        top = path.split("/")[0]
+        assert top in readers, f"{path}: no detector reads the folder {top}"
+        for name in readers[top]:
+            assert mounts(name).get("/rules", {}).get("read_only"), f"{path}: {name} does not mount the rule volume read-only at /rules"
+    assert "rules_files[]=/rules/falco" in services["falco"]["command"], "Falco is not told to load the folder the tuning script writes"
+    assert "AEGIS_TUNE_RENDERED" not in APP.read_text(), "a setting nothing reads"

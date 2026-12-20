@@ -4,7 +4,7 @@
 #   host      once on every Docker host:   Falco, and the Wazuh agent as a container
 #   edge      every host with a web server: the CrowdSec agent, reading the web server's log files
 #   core      one host:                     the Wazuh manager, the CrowdSec engine, alert intake
-#   tune      run when asked, never resident:  docker compose run --rm tune ...
+#   tune      run when asked, never resident:  docker compose run --rm tune --once --install-dir /rules
 #   ntfy      phone push                    (leave it out if you have ntfy already)
 #   vault     every credential              (leave it out if you have Vault already)
 #   db        Postgres for the aegis tables (leave it out if AegisForge uses your Postgres)
@@ -32,6 +32,10 @@
 # mounted read-only at /run/aegisforge, and AEGIS_SECRETS_ENV an optional file of variables. A
 # service whose secret is missing starts anyway and says what it lacks.
 #
+# RULES. The tuning script writes one tree into one volume, aegis-rules, and every detector mounts
+# that volume read-only at /rules. Falco loads /rules/falco by itself. The Wazuh manager and
+# CrowdSec do not load their folders yet: that arrives with their watchers.
+#
 # WHAT STILL MOUNTS A FILE FROM THIS CHECKOUT: vault, db and index, which are server-grade today.
 # The host, edge, core, tune and ntfy profiles mount none, which is what lets this file be
 # published and included by version. tests/test_one_compose_application.py holds that line.
@@ -45,9 +49,35 @@ x-secrets-env: &secrets-env
 x-secrets-mount: &secrets-mount ${AEGIS_SECRETS:-aegis-secrets}:/run/aegisforge:ro
 
 services:
+  # ==== the rule volume's folders ================================================================
+  rules-init:
+    profiles: [host, edge, core, tune]
+    # Runs once and exits: it makes the folders of the rule volume and hands them to the tuning
+    # script's user. Falco watches a folder for new files only if the folder is there when it
+    # starts (measured 2026-12-19), so the folders exist before any detector does.
+    image: ${AEGIS_IMAGE_TUNE:-aegis-tune:local}
+    build:
+      context: ../..
+      dockerfile: deploy/tune.Dockerfile
+    restart: "no"
+    mem_limit: 64m
+    user: "0"
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+    security_opt:
+      - no-new-privileges:true
+    entrypoint: ["/bin/sh", "-c", "mkdir -p /rules/falco /rules/wazuh /rules/crowdsec && chown -R 10002 /rules"]
+    volumes:
+      - aegis-rules:/rules
+
   # ==== host: once on every Docker host ==========================================================
   falco:
     profiles: [host]
+    depends_on:
+      rules-init:
+        condition: service_completed_successfully
     # 448m, MEASURED: Falco peaks near 372 MiB while it loads its rules and opens the kernel probe,
     # then settles near 64 MiB. At 128m the kernel killed it on every start.
     # 0.45.2 because older versions' kernel probes are rejected by newer kernels' verifier.
@@ -60,14 +90,15 @@ services:
     privileged: true
     # Falco writes its alerts to a file the Wazuh agent on this host reads, so there is one route
     # for every event: detector, then Wazuh, then intake.
-    command: ["/usr/bin/falco", "-o", "engine.kind=modern_ebpf", "-o", "json_output=true", "-o", "stdout_output.enabled=false", "-o", "file_output.enabled=true", "-o", "file_output.keep_alive=true", "-o", "file_output.filename=/var/log/aegisforge/falco.json"]
+    command: ["/usr/bin/falco", "-o", "engine.kind=modern_ebpf", "-o", "json_output=true", "-o", "stdout_output.enabled=false", "-o", "file_output.enabled=true", "-o", "file_output.keep_alive=true", "-o", "file_output.filename=/var/log/aegisforge/falco.json", "-o", "rules_files[]=/rules/falco"]
     volumes:
       # Read-only, and only to name containers. See THE DOCKER SOCKET above.
       - /var/run/docker.sock:/host/var/run/docker.sock:ro
       - /proc:/host/proc:ro
       - /etc:/host/etc:ro
-      # Lessons rendered for Falco by the tuning script. Loaded after Falco's stock rules.
-      - aegis-rules-falco:/etc/falco/rules.d:ro
+      # The rule volume. Falco loads its folder after its stock rules, and loads it again by itself
+      # when a file there changes.
+      - aegis-rules:/rules:ro
       - aegis-falco-log:/var/log/aegisforge
 
   wazuh-agent:
@@ -137,9 +168,8 @@ services:
       # YOUR WEB SERVER'S LOG FILES: the folder, or the named volume, it writes its access log to.
       # Files, not Docker's log stream, because reading that stream needs the Docker socket.
       - ${AEGIS_WEB_LOGS:-aegis-web-logs}:/logs/web:ro
-      # Lessons rendered for CrowdSec by the tuning script: whitelists, scenarios, trust lists.
-      - aegis-rules-crowdsec-parsers:/etc/crowdsec/parsers/s02-enrich/aegis:ro
-      - aegis-rules-crowdsec-scenarios:/etc/crowdsec/scenarios/aegis:ro
+      # The rule volume: whitelists, scenarios and trust lists, under /rules/crowdsec.
+      - aegis-rules:/rules:ro
 
   # ==== core: one host ===========================================================================
   wazuh-manager:
@@ -165,16 +195,16 @@ services:
       SSL_KEY: /etc/aegisforge/tls/wazuh/wazuh.manager-key.pem
       API_USERNAME: wazuh-wui
     ports:
-      - "${AEGIS_BIND:-127.0.0.1}:1514:1514"   # agent events
-      - "${AEGIS_BIND:-127.0.0.1}:1515:1515"   # agent enrollment (password-gated)
+      - { host_ip: "${AEGIS_BIND:-127.0.0.1}", published: "1514", target: 1514 }   # agent events
+      - { host_ip: "${AEGIS_BIND:-127.0.0.1}", published: "1515", target: 1515 }   # agent enrollment (password-gated)
       # The manager's API can rewrite agent configuration, which is to say blind the thing watching
       # it. It is published for people only, never on the address other hosts use.
-      - "${AEGIS_BIND_ADMIN:-127.0.0.1}:55000:55000"
+      - { host_ip: "${AEGIS_BIND_ADMIN:-127.0.0.1}", published: "55000", target: 55000 }
     volumes:
       - *secrets-mount
       - ${AEGIS_TLS:-aegis-tls}:/etc/aegisforge/tls:ro
-      # The rules, decoders and lists the tuning script renders from your lessons.
-      - aegis-rules-wazuh:/wazuh-config-mount/etc/rules:ro
+      # The rule volume: the rules the tuning script renders from your lessons, under /rules/wazuh.
+      - aegis-rules:/rules:ro
       - aegis-wazuh-data:/var/ossec/data
       # THE API'S ACCOUNT DATABASE. Without this volume it lives in the container's writable layer,
       # and every recreate resets the API users to the shipped default passwords.
@@ -227,7 +257,7 @@ services:
       AEGIS_CROWDSEC_AGENTS: ${AEGIS_CROWDSEC_AGENTS:-edge-agent}
     ports:
       # The local API, for the agents and the bouncers on every host.
-      - "${AEGIS_BIND:-127.0.0.1}:8080:8080"
+      - { host_ip: "${AEGIS_BIND:-127.0.0.1}", published: "8080", target: 8080 }
     configs:
       - source: crowdsec-acquis-core
         target: /etc/crowdsec/acquis.yaml
@@ -238,8 +268,7 @@ services:
         target: /etc/crowdsec/notifications/intake.yaml
     volumes:
       - *secrets-mount
-      - aegis-rules-crowdsec-parsers:/etc/crowdsec/parsers/s02-enrich/aegis:ro
-      - aegis-rules-crowdsec-scenarios:/etc/crowdsec/scenarios/aegis:ro
+      - aegis-rules:/rules:ro
       - aegis-crowdsec-data:/var/lib/crowdsec/data
       # THE CONFIG DIRECTORY ITSELF, so the engine's identity survives a recreate. Without it every
       # recreate registers a NEW engine and leaves the last one "offline" in the console.
@@ -272,7 +301,7 @@ services:
       AEGIS_INTAKE_BIND: "0.0.0.0"
       AEGIS_INTAKE_PORT: "8480"
     ports:
-      - "${AEGIS_BIND:-127.0.0.1}:8480:8480"
+      - { host_ip: "${AEGIS_BIND:-127.0.0.1}", published: "8480", target: 8480 }
     volumes:
       # The token, the database login and each channel's secret, read-only.
       - *secrets-mount
@@ -295,16 +324,16 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
-    environment:
-      AEGIS_TUNE_RENDERED: /rendered
     volumes:
       - *secrets-mount
-      # Where it writes each detector's rendered files. Each detector mounts its own part read-only.
-      - aegis-rules-wazuh:/rendered/wazuh/rules
-      - aegis-rules-crowdsec-parsers:/rendered/crowdsec/parsers
-      - aegis-rules-crowdsec-scenarios:/rendered/crowdsec/scenarios
-      - aegis-rules-falco:/rendered/falco/rules.d
+      # THE RULE VOLUME. The tuning script writes the whole rendered tree here, exactly as it names
+      # the files (falco/..., wazuh/..., crowdsec/...): run it with --install-dir /rules. Every
+      # detector mounts the same volume read-only at /rules, so a file it writes is a file they see.
+      - aegis-rules:/rules
       - aegis-tune:/var/lib/aegisforge
+    depends_on:
+      rules-init:
+        condition: service_completed_successfully
 
   # ==== ntfy: phone push =========================================================================
   ntfy:
@@ -334,7 +363,7 @@ services:
       NTFY_BEHIND_PROXY: "false"
       NTFY_LISTEN_HTTP: ":8090"
     ports:
-      - "${AEGIS_BIND:-127.0.0.1}:8090:8090"
+      - { host_ip: "${AEGIS_BIND:-127.0.0.1}", published: "8090", target: 8090 }
     volumes:
       - aegis-ntfy:/var/lib/ntfy
     healthcheck:
@@ -358,7 +387,7 @@ services:
       VAULT_ADDR: "https://127.0.0.1:8200"
       VAULT_CACERT: "/vault/tls/server.crt"
     ports:
-      - "${AEGIS_BIND:-127.0.0.1}:8200:8200"
+      - { host_ip: "${AEGIS_BIND:-127.0.0.1}", published: "8200", target: 8200 }
     volumes:
       - aegis-vault-file:/vault/file
       - ../config/vault/vault.hcl:/vault/config/vault.hcl:ro
@@ -429,7 +458,7 @@ services:
       - -c
       - log_connections=on
     ports:
-      - "${AEGIS_BIND:-127.0.0.1}:5432:5432"
+      - { host_ip: "${AEGIS_BIND:-127.0.0.1}", published: "5432", target: 5432 }
     volumes:
       - *secrets-mount
       - aegis-postgres:/var/lib/postgresql/data
@@ -477,7 +506,7 @@ services:
     ports:
       # For people, never the address other hosts use. Put your own web server in front of it to
       # reach it by name.
-      - "${AEGIS_BIND_ADMIN:-127.0.0.1}:3000:3000"
+      - { host_ip: "${AEGIS_BIND_ADMIN:-127.0.0.1}", published: "3000", target: 3000 }
     volumes:
       - *secrets-mount
       - ${AEGIS_TLS:-aegis-tls}:/etc/aegisforge/tls:ro
@@ -547,7 +576,7 @@ services:
         aliases: [wazuh.dashboard]
     ports:
       # For people only. The dashboard is a large third-party application and stays off the internet.
-      - "${AEGIS_BIND_ADMIN:-127.0.0.1}:5601:5601"
+      - { host_ip: "${AEGIS_BIND_ADMIN:-127.0.0.1}", published: "5601", target: 5601 }
 
 # Small settings files, written here so the file carries them wherever it is published. Each is
 # held equal to its copy under deploy/config/crowdsec by a test.
@@ -607,10 +636,7 @@ volumes:
   aegis-tls:
   aegis-web-logs:
   aegis-falco-log:
-  aegis-rules-falco:
-  aegis-rules-wazuh:
-  aegis-rules-crowdsec-parsers:
-  aegis-rules-crowdsec-scenarios:
+  aegis-rules:
   aegis-wazuh-agent-etc:
   aegis-wazuh-data:
   aegis-wazuh-api:
