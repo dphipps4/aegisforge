@@ -26,4 +26,11 @@ if [ -z "${INDEXER_URL:-}" ]; then
   touch /etc/services.d/filebeat/down
 fi
 
+# The live rules, when there are any, go where the image's own start copies its settings from, so
+# the manager starts with them. After that the supervised script watches for a change.
+if [ -f /rules/wazuh/local_rules.xml ]; then
+  mkdir -p /wazuh-config-mount/etc/rules
+  install -m 0660 -o wazuh -g wazuh /rules/wazuh/local_rules.xml /wazuh-config-mount/etc/rules/local_rules.xml
+fi
+
 exec /init

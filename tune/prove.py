@@ -24,6 +24,8 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
+import uuid
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Callable
@@ -178,17 +180,41 @@ def parse_logtest(output: str) -> list[tuple[str | None, int | None]]:
     return verdicts
 
 
+def logtest_pairs(lessons: list[dict]) -> list[tuple[dict, dict]]:
+    """The Wazuh samples the real tester replays: syslog and JSON lines."""
+    return [(l, s) for l, s in samples_of(lessons, "wazuh") if s["expect"].get("via", "logtest") == "logtest"]
+
+
+def judge_logtest(name: str, out: str, pairs: list[tuple[dict, dict]], lessons: list[dict], where: str) -> dict:
+    """Read what wazuh-logtest printed: a refusal of the rules, or one verdict per sample line."""
+    if re.search(r"CRITICAL|ERROR", out):
+        errors = " ".join(line for line in out.splitlines() if re.search(r"CRITICAL|ERROR", line))[:400]
+        return result(name, False, f"Wazuh refused the rules: {errors}")
+    verdicts = parse_logtest(out)
+    if len(verdicts) != len(pairs):
+        return result(name, False, f"the tester answered {len(verdicts)} of {len(pairs)} lines")
+    ids = render.wazuh_rule_ids(lessons)
+    problems = []
+    for (lesson, sample), (rule, level) in zip(pairs, verdicts):
+        why = judge_wazuh(lesson, sample, rule or "none", level if level is not None else 0, ids[lesson["slug"]])
+        if why:
+            problems.append(f"{lesson['slug']} ({sample['kind']}): {why}")
+    if problems:
+        return result(name, False, "; ".join(problems))
+    return result(name, True, f"{len(pairs)} lines replayed through wazuh-logtest {where}: "
+                              "every one of ours landed quiet and every neighbor on its own rule and level")
+
+
 def prove_wazuh_logtest(files: dict[str, str], lessons: list[dict], settings: dict, runner: Runner,
                         timeout: int = 900) -> dict:
     name = "wazuh.logtest"
-    pairs = [(l, s) for l, s in samples_of(lessons, "wazuh") if s["expect"].get("via", "logtest") == "logtest"]
+    pairs = logtest_pairs(lessons)
     if not pairs:
         return result(name, True, "no syslog or JSON samples to replay")
     why = docker_available(runner)
     if why:
         return result(name, None, f"could not run: {why}")
     pin = PINS["wazuh"]
-    ids = render.wazuh_rule_ids(lessons)
     with tempfile.TemporaryDirectory() as tmp:
         rules, samples = Path(tmp, "r"), Path(tmp, "s")
         rules.mkdir()
@@ -200,21 +226,7 @@ def prove_wazuh_logtest(files: dict[str, str], lessons: list[dict], settings: di
         code, out, err = runner(argv, timeout)
     if code != 0 and not out:
         return result(name, None, f"could not run: the pinned Wazuh image did not run ({(err or 'no output').strip()[:200]})")
-    if re.search(r"CRITICAL|ERROR", out):
-        errors = " ".join(line for line in out.splitlines() if re.search(r"CRITICAL|ERROR", line))[:400]
-        return result(name, False, f"Wazuh refused the rules: {errors}")
-    verdicts = parse_logtest(out)
-    if len(verdicts) != len(pairs):
-        return result(name, False, f"the tester answered {len(verdicts)} of {len(pairs)} lines")
-    problems = []
-    for (lesson, sample), (rule, level) in zip(pairs, verdicts):
-        why = judge_wazuh(lesson, sample, rule or "none", level if level is not None else 0, ids[lesson["slug"]])
-        if why:
-            problems.append(f"{lesson['slug']} ({sample['kind']}): {why}")
-    if problems:
-        return result(name, False, "; ".join(problems))
-    return result(name, True, f"{len(pairs)} lines replayed through wazuh-logtest in {pin['ref'].split('@')[0]}: "
-                              "every one of ours landed quiet and every neighbor on its own rule and level")
+    return judge_logtest(name, out, pairs, lessons, f"in {pin['ref'].split('@')[0]}")
 
 
 # ---------------------------------------------------------------------------------------------
@@ -318,8 +330,90 @@ def prove_crowdsec_samples(lessons: list[dict]) -> dict:
 
 
 # ---------------------------------------------------------------------------------------------
+# ---------------------------------------------------------------------------------------------
+# The detectors prove a candidate themselves
+# ---------------------------------------------------------------------------------------------
+class Detectors:
+    """The proofs that need a detector's own program, run by the detectors themselves.
+
+    The tuning script's container has neither the programs nor a Docker socket. So it writes a
+    CANDIDATE (the rendered files, the Wazuh sample lines, and last of all a file named READY) into a
+    folder every detector can read, and each detector's container answers with its own tester
+    (deploy/images/aegis-rules.sh) into a folder this script can read: <name>.out, <name>.rc and,
+    last, <name>.done. Nothing live changes until every detector asked has said yes.
+    """
+    CHECKS = {"falco": "falco.load", "wazuh": "wazuh.logtest", "crowdsec": "crowdsec.load"}
+
+    def __init__(self, candidate_dir: str | Path, verdict_dir: str | Path, names=("falco", "wazuh", "crowdsec"),
+                 wait: int = 180, sleep: Callable[[float], None] = time.sleep,
+                 clock: Callable[[], float] = time.monotonic):
+        self.candidates, self.verdicts = Path(candidate_dir), Path(verdict_dir)
+        self.names, self.wait, self.sleep, self.clock = tuple(names), wait, sleep, clock
+
+    def write_candidate(self, files: dict[str, str], samples: str) -> str:
+        """Write one candidate and return its name. Earlier candidates go: only the newest is ever judged."""
+        self.candidates.mkdir(parents=True, exist_ok=True)
+        for old in self.candidates.iterdir():
+            if old.is_dir():
+                shutil.rmtree(old, ignore_errors=True)
+        name = uuid.uuid4().hex[:12]
+        root = self.candidates / name
+        for path, text in sorted(files.items()):
+            dest = root / path
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(text)
+        (root / "wazuh").mkdir(parents=True, exist_ok=True)
+        (root / "wazuh" / "samples.txt").write_text(samples)
+        (root / "READY").write_text("")       # last: a detector never reads a half-written candidate
+        return name
+
+    def answers(self, name: str) -> dict[str, tuple[int, str] | None]:
+        """Wait for each detector's answer, up to the limit. None for one that never answered."""
+        got: dict[str, tuple[int, str] | None] = {n: None for n in self.names}
+        deadline = self.clock() + self.wait
+        while True:
+            for detector in self.names:
+                folder = self.verdicts / name
+                if got[detector] is None and (folder / f"{detector}.done").is_file():
+                    try:
+                        code = int((folder / f"{detector}.rc").read_text().strip())
+                    except (OSError, ValueError):
+                        code = 125
+                    try:
+                        out = (folder / f"{detector}.out").read_text(errors="replace")
+                    except OSError:
+                        out = ""
+                    got[detector] = (code, out)
+            if all(v is not None for v in got.values()) or self.clock() >= deadline:
+                return got
+            self.sleep(1)
+
+    def prove(self, files: dict[str, str], lessons: list[dict], settings: dict) -> list[dict]:
+        pairs = logtest_pairs(lessons)
+        samples = "".join(role_to_host(s["line"], settings) + "\n" for _, s in pairs)
+        got = self.answers(self.write_candidate(files, samples))
+        checks = []
+        for detector, check in self.CHECKS.items():
+            if detector not in self.names:
+                checks.append(result(check, None, f"could not run: {detector} was not among the detectors asked"))
+                continue
+            answer = got[detector]
+            if answer is None:
+                checks.append(result(check, None, f"could not run: {detector} gave no answer in {self.wait} seconds "
+                                                  "(is its container up, with the rule volume and the verdict volume?)"))
+                continue
+            code, out = answer
+            if detector == "wazuh":
+                checks.append(judge_logtest(check, out, pairs, lessons, "inside the running manager"))
+            elif code == 0:
+                checks.append(result(check, True, f"{detector}'s own tester, inside its running container, loaded the candidate"))
+            else:
+                checks.append(result(check, False, f"{detector} refused the candidate: {out.strip()[-400:] or f'exit {code}'}"))
+        return checks
+
+
 def prove(files: dict[str, str], lessons: list[dict], settings: dict | None = None, *,
-          runner: Runner = subprocess_runner, docker: bool = True) -> list[dict]:
+          runner: Runner = subprocess_runner, docker: bool = True, detectors: Detectors | None = None) -> list[dict]:
     cfg = render.merged_settings(settings)
     checks = [
         prove_wazuh_wellformed(files),
@@ -329,7 +423,9 @@ def prove(files: dict[str, str], lessons: list[dict], settings: dict | None = No
         prove_crowdsec_yaml(files),
         prove_crowdsec_samples(lessons),
     ]
-    if docker:
+    if detectors is not None:
+        checks += detectors.prove(files, lessons, cfg)
+    elif docker:
         checks.append(prove_falco_load(files, runner))
         checks.append(prove_wazuh_logtest(files, lessons, cfg, runner))
     else:

@@ -44,8 +44,11 @@
 #   docker compose -f deploy/compose/aegisforge.yml -f deploy/compose/aegisforge.build.yml ... up --build
 #
 # RULES. The tuning script writes one tree into one volume, aegis-rules, and every detector mounts
-# that volume read-only at /rules. Falco loads /rules/falco by itself. The Wazuh manager and
-# CrowdSec do not load their folders yet: that arrives with their watchers.
+# that volume read-only at /rules. Before anything is loaded it writes a CANDIDATE under
+# /rules/candidate, and each detector tests it with its own program, inside its own running
+# container, and answers into the volume aegis-verdicts (deploy/images/aegis-rules.sh). Only when
+# every detector asked has said yes does the tuning script install; then Falco reads its folder by
+# itself, and the same script in the manager and in CrowdSec loads theirs.
 #
 # NOTHING HERE MOUNTS A FILE FROM A CHECKOUT, reads an env_file or has a build section: publishing
 # refuses or breaks each of them (measured 2026-12-19). tests/test_one_compose_application.py holds
@@ -70,9 +73,11 @@ services:
       - ALL
     cap_add:
       - CHOWN
+      # To make a new folder in a volume it handed to the tuning script's user on an earlier start.
+      - DAC_OVERRIDE
     security_opt:
       - no-new-privileges:true
-    entrypoint: ["/bin/sh", "-c", "mkdir -p /rules/falco /rules/wazuh /rules/crowdsec && chown -R 10002 /rules"]
+    entrypoint: ["/bin/sh", "-c", "mkdir -p /rules/falco /rules/wazuh /rules/crowdsec /rules/candidate && chown -R 10002 /rules"]
     volumes:
       - aegis-rules:/rules
 
@@ -87,7 +92,9 @@ services:
     # 0.45.2 because older versions' kernel probes are rejected by newer kernels' verifier.
     # MEASURED on Docker Desktop (kernel 6.12, Apple Silicon), 2026-12-19: the modern eBPF probe
     # loads there, and Falco restarts by itself when a file in /etc/falco/rules.d changes.
-    image: falcosecurity/falco:0.45.2@sha256:1562a643953f938e02f47319b5214d93a235f11f646d60e9b8a516fd5a64698e
+    # Falco as pinned (deploy/images/falco.Dockerfile), plus the script that lets it test a
+    # candidate set of rules itself before anything is loaded.
+    image: ${AEGIS_IMAGE_FALCO:-ghcr.io/dphipps4/aegisforge/falco:${AEGIS_VERSION:-edge}}
     container_name: aegis-falco
     restart: unless-stopped
     mem_limit: 448m
@@ -103,6 +110,8 @@ services:
       # The rule volume. Falco loads its folder after its stock rules, and loads it again by itself
       # when a file there changes.
       - aegis-rules:/rules:ro
+      # Where it writes its answer to each candidate.
+      - aegis-verdicts:/verdicts
       - aegis-falco-log:/var/log/aegisforge
 
   wazuh-agent:
@@ -123,15 +132,18 @@ services:
       # THE AGENT'S IDENTITY. Without this volume every recreate enrolls a new agent and leaves the
       # last one dead in the manager's list.
       - aegis-wazuh-agent-etc:/var/ossec/etc
-      # What it watches, read-only. The host's settings folder, as it changes.
-      - /etc:/host/etc:ro
+      # What it watches, read-only: the host's settings folder, as it changes. AEGIS_WATCHED_ETC
+      # names another folder, for a host whose settings live elsewhere.
+      - ${AEGIS_WATCHED_ETC:-/etc}:/host/etc:ro
       # What it forwards: Falco's alerts on this host.
       - aegis-falco-log:/var/log/aegisforge:ro
 
   # ==== edge: every host with a web server =======================================================
   crowdsec-agent:
     profiles: [edge]
-    image: crowdsecurity/crowdsec:v1.8.1@sha256:0f2523fa61ef507f15d953045cface490cc880670c62f2755ced17524107f71a
+    # CrowdSec as pinned (deploy/images/crowdsec.Dockerfile). Its start script waits for the file
+    # crowdsec-agent-password, signs in to the engine with it, and loads the live rules.
+    image: ${AEGIS_IMAGE_CROWDSEC:-ghcr.io/dphipps4/aegisforge/crowdsec:${AEGIS_VERSION:-edge}}
     container_name: aegis-crowdsec-agent
     restart: unless-stopped
     # MEASURED 2026-12-19: 38 MiB at rest.
@@ -139,20 +151,6 @@ services:
     # The agent signs in to the engine with the password in crowdsec-agent-password, the same file
     # the engine registers it from. Until that file exists it waits and says so, in place of
     # failing and restarting for ever.
-    entrypoint:
-      - /bin/bash
-      - -c
-      - |
-        pw_file=/run/aegisforge/crowdsec-agent-password
-        said=""
-        until [ -s "$$pw_file" ]; do
-          [ -n "$$said" ] || echo "aegis: no $$pw_file; waiting for it before signing in to the engine" >&2
-          said=1
-          sleep 30
-        done
-        AGENT_PASSWORD="$$(cat "$$pw_file")"
-        export AGENT_PASSWORD
-        exec /bin/bash /docker_start.sh
     environment:
       COLLECTIONS: ${AEGIS_CROWDSEC_COLLECTIONS:-crowdsecurity/nginx crowdsecurity/linux}
       # An agent only: it reads logs and reports to the engine. Decisions live in the engine.
@@ -204,6 +202,7 @@ services:
       - ${AEGIS_TLS:-aegis-tls}:/etc/aegisforge/tls:ro
       # The rule volume: the rules the tuning script renders from your lessons, under /rules/wazuh.
       - aegis-rules:/rules:ro
+      - aegis-verdicts:/verdicts
       - aegis-wazuh-data:/var/ossec/data
       # THE API'S ACCOUNT DATABASE. Without this volume it lives in the container's writable layer,
       # and every recreate resets the API users to the shipped default passwords.
@@ -220,35 +219,15 @@ services:
 
   crowdsec:
     profiles: [core]
-    image: crowdsecurity/crowdsec:v1.8.1@sha256:0f2523fa61ef507f15d953045cface490cc880670c62f2755ced17524107f71a
+    # CrowdSec as pinned (deploy/images/crowdsec.Dockerfile). Its start script registers the edge
+    # agents from the file crowdsec-agent-password, proves candidate rules and loads the live ones.
+    image: ${AEGIS_IMAGE_CROWDSEC:-ghcr.io/dphipps4/aegisforge/crowdsec:${AEGIS_VERSION:-edge}}
     container_name: aegis-crowdsec
     restart: unless-stopped
     mem_limit: 256m
     # Once its local API answers, the engine registers each edge agent named in AEGIS_CROWDSEC_AGENTS
     # with the password in crowdsec-agent-password, so no one registers an agent by hand. Registering
     # again is harmless: it sets the same password.
-    entrypoint:
-      - /bin/bash
-      - -c
-      - |
-        # Secret variables (the intake token for notifications) from the secrets folder.
-        if [ -s /run/aegisforge/crowdsec.env ]; then set -a; . /run/aegisforge/crowdsec.env; set +a; fi
-        pw_file=/run/aegisforge/crowdsec-agent-password
-        if [ -s "$$pw_file" ]; then
-          (
-            until cscli lapi status >/dev/null 2>&1; do sleep 2; done
-            for agent in $$AEGIS_CROWDSEC_AGENTS; do
-              if cscli machines add "$$agent" --password "$$(cat "$$pw_file")" --force -f /dev/null >/dev/null 2>&1; then
-                echo "aegis: the edge agent $$agent may sign in"
-              else
-                echo "aegis: could not register the edge agent $$agent" >&2
-              fi
-            done
-          ) &
-        else
-          echo "aegis: no $$pw_file; no edge agent can sign in to this engine until one is set" >&2
-        fi
-        exec /bin/bash /docker_start.sh
     environment:
       COLLECTIONS: "crowdsecurity/sshd crowdsecurity/linux"
       GID: "0"
@@ -269,6 +248,7 @@ services:
     volumes:
       - *secrets-mount
       - aegis-rules:/rules:ro
+      - aegis-verdicts:/verdicts
       - aegis-crowdsec-data:/var/lib/crowdsec/data
       # THE CONFIG DIRECTORY ITSELF, so the engine's identity survives a recreate. Without it every
       # recreate registers a NEW engine and leaves the last one "offline" in the console.
@@ -323,7 +303,11 @@ services:
     security_opt:
       - no-new-privileges:true
     # With no arguments it takes the oldest run the console asked for, proves it and installs it.
-    command: ["--once", "--install-dir", "/rules"]
+    # The detectors prove each candidate themselves, inside their own containers, before it installs.
+    command: ["--once", "--install-dir", "/rules", "--candidate-dir", "/rules/candidate", "--verdict-dir", "/verdicts"]
+    environment:
+      # The detectors whose answer it waits for. A host that runs only Falco says "falco".
+      AEGIS_TUNE_DETECTORS: ${AEGIS_TUNE_DETECTORS:-falco,wazuh,crowdsec}
     # Its database login is the file tune-db in the secrets folder: one line, a connection string.
     networks:
       - aegis-db
@@ -333,6 +317,8 @@ services:
       # the files (falco/..., wazuh/..., crowdsec/...): run it with --install-dir /rules. Every
       # detector mounts the same volume read-only at /rules, so a file it writes is a file they see.
       - aegis-rules:/rules
+      # The detectors' answers, which it only reads.
+      - aegis-verdicts:/verdicts:ro
       - aegis-tune:/var/lib/aegisforge
     depends_on:
       rules-init:
@@ -382,6 +368,9 @@ configs:
     content: |
       filenames:
         - /logs/web/*.log
+      # Watch the folder even while it is empty: a web server may write its first line after this
+      # agent starts, and without this the agent never notices the file (measured 2026-12-19).
+      force_inotify: true
       labels:
         type: ${AEGIS_WEB_LOG_TYPE:-nginx}
   crowdsec-acquis-core:
@@ -439,6 +428,7 @@ volumes:
   aegis-web-logs:
   aegis-falco-log:
   aegis-rules:
+  aegis-verdicts:
   aegis-wazuh-agent-etc:
   aegis-wazuh-data:
   aegis-wazuh-api:

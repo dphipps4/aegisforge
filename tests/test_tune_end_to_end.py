@@ -239,3 +239,22 @@ def test_the_login_can_come_from_a_file_in_the_secrets_folder(pg, monkeypatch, t
     monkeypatch.setenv("AEGIS_TUNE_DSN_FILE", str(login))
     assert aegis_tune.main(["--from-sql", "--no-docker", "--allow-unproven"]) == 0
     assert json.loads(capsys.readouterr().out)["state"] == "installed"
+
+
+def test_a_candidate_one_detector_refuses_is_installed_for_none(tmp_path):
+    from test_tune_prove import standing_in
+    from test_tune_support import seed_lessons
+    from tune import install
+    refused, _ = standing_in(tmp_path / "a", {"falco": (1, "LOAD_ERR_VALIDATE: no rule by that name")}, names=("falco",))
+    out = aegis_tune.run_pipeline(seed_lessons(), None, install.LocalDirectory(tmp_path / "live"), detectors=refused)
+    assert out["state"] == "failed" and "falco.load" in out["error"] and "no rule by that name" in out["error"]
+    assert not (tmp_path / "live").exists(), "a candidate Falco refused was installed, for Wazuh and CrowdSec too"
+
+
+def test_a_candidate_no_detector_answered_is_not_installed_unless_told_to(tmp_path):
+    from test_tune_prove import standing_in
+    from test_tune_support import seed_lessons
+    from tune import install
+    silent, _ = standing_in(tmp_path / "a", {}, wait=2)
+    out = aegis_tune.run_pipeline(seed_lessons(), None, install.LocalDirectory(tmp_path / "live"), detectors=silent)
+    assert out["state"] == "failed" and "could not run" in out["error"] and not (tmp_path / "live").exists()

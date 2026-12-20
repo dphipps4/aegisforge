@@ -172,3 +172,84 @@ def test_the_real_falco_loads_the_starter_overrides_and_refuses_a_bad_file():
     assert prove.prove_falco_load(render.render_all(rows), prove.subprocess_runner)["ok"] is True
     bad = {"falco/aegis_overrides.yaml": "- macro: user_known_remove_data_activities\n  condition: container.name = host and proc.nonsense = 1\n"}
     assert prove.prove_falco_load(bad, prove.subprocess_runner)["ok"] is False
+
+
+# ---------------------------------------------------------------------------------------------
+# The detectors prove a candidate themselves
+# ---------------------------------------------------------------------------------------------
+LOGTEST_OK = "".join(f"**Phase 1: Completed pre-decoding.\n       Rule id: '{r}'\n       Level: '{l}'\n"
+                     for r, l in [("100996", 3), ("40704", 5), ("40704", 5)])
+
+
+def standing_in(tmp_path, answers, names=("falco", "wazuh", "crowdsec"), wait=5):
+    """A Detectors whose sleep is the detectors answering: each named in `answers` writes (exit, output)."""
+    candidates, verdicts = tmp_path / "rules/candidate", tmp_path / "verdicts"
+    seen = {}
+
+    def answer(_seconds):
+        for ready in candidates.glob("*/READY"):
+            seen["candidate"] = ready.parent
+            seen["files"] = sorted(p.relative_to(ready.parent).as_posix() for p in ready.parent.rglob("*") if p.is_file())
+            folder = verdicts / ready.parent.name
+            folder.mkdir(parents=True, exist_ok=True)
+            for name, (code, out) in answers.items():
+                (folder / f"{name}.out").write_text(out)
+                (folder / f"{name}.rc").write_text(f"{code}\n")
+                (folder / f"{name}.done").write_text("")
+        clock["now"] += 1
+
+    clock = {"now": 0.0}
+    return prove.Detectors(candidates, verdicts, names, wait=wait, sleep=answer, clock=lambda: clock["now"]), seen
+
+
+def by_the_detectors(tmp_path, answers, **kw):
+    files, rows = logtest_inputs()
+    detectors, seen = standing_in(tmp_path, answers, **kw)
+    return {c["name"]: c for c in prove.prove(files, rows, None, detectors=detectors)}, seen, files
+
+
+def test_every_detector_says_yes_and_each_proof_passes(tmp_path):
+    got, seen, files = by_the_detectors(tmp_path, {"falco": (0, "Ok"), "wazuh": (0, LOGTEST_OK), "crowdsec": (0, "")})
+    assert got["falco.load"]["ok"] is True and got["crowdsec.load"]["ok"] is True
+    assert got["wazuh.logtest"]["ok"] is True and "inside the running manager" in got["wazuh.logtest"]["detail"]
+    # The candidate is the rendered tree, the Wazuh sample lines, and READY.
+    assert set(files) <= set(seen["files"]) and {"READY", "wazuh/samples.txt"} <= set(seen["files"])
+    assert len((seen["candidate"] / "wazuh/samples.txt").read_text().splitlines()) == 3
+
+
+def test_a_detector_that_refuses_fails_its_proof_in_its_own_words(tmp_path):
+    got, _, _ = by_the_detectors(tmp_path, {"falco": (1, "LOAD_ERR_VALIDATE: no rule by that name"), "wazuh": (0, LOGTEST_OK),
+                                           "crowdsec": (1, 'level=fatal msg="failed to compile node"')})
+    assert got["falco.load"]["ok"] is False and "no rule by that name" in got["falco.load"]["detail"]
+    assert got["crowdsec.load"]["ok"] is False and "failed to compile node" in got["crowdsec.load"]["detail"]
+    assert got["wazuh.logtest"]["ok"] is True
+
+
+def test_the_manager_refusing_the_rules_or_swallowing_a_neighbor_fails_the_wazuh_proof(tmp_path):
+    refused, _, _ = by_the_detectors(tmp_path / "a", {"falco": (0, ""), "crowdsec": (0, ""),
+                                                      "wazuh": (0, "wazuh-testrule: CRITICAL: (1220): Error loading the rules")})
+    assert refused["wazuh.logtest"]["ok"] is False and "refused the rules" in refused["wazuh.logtest"]["detail"]
+    swallowed = LOGTEST_OK.replace("'40704'", "'100996'", 1)
+    hidden, _, _ = by_the_detectors(tmp_path / "b", {"falco": (0, ""), "crowdsec": (0, ""), "wazuh": (0, swallowed)})
+    assert hidden["wazuh.logtest"]["ok"] is False and "hotplug-exit" in hidden["wazuh.logtest"]["detail"]
+
+
+def test_a_detector_that_never_answers_is_could_not_run_and_never_a_pass(tmp_path):
+    got, _, _ = by_the_detectors(tmp_path, {"falco": (0, "Ok")}, wait=3)
+    assert got["falco.load"]["ok"] is True
+    for name in ("wazuh.logtest", "crowdsec.load"):
+        assert got[name]["ok"] is None and "gave no answer in 3 seconds" in got[name]["detail"]
+
+
+def test_a_detector_not_asked_is_could_not_run(tmp_path):
+    got, _, _ = by_the_detectors(tmp_path, {"falco": (0, "Ok")}, names=("falco",))
+    assert got["falco.load"]["ok"] is True
+    assert got["wazuh.logtest"]["ok"] is None and "not among the detectors asked" in got["wazuh.logtest"]["detail"]
+
+
+def test_only_the_newest_candidate_is_kept(tmp_path):
+    detectors, _ = standing_in(tmp_path, {})
+    first = detectors.write_candidate({"falco/aegis_overrides.yaml": "[]\n"}, "")
+    second = detectors.write_candidate({"falco/aegis_overrides.yaml": "[]\n"}, "")
+    assert first != second
+    assert [p.name for p in (tmp_path / "rules/candidate").iterdir()] == [second]

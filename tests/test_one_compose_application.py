@@ -228,4 +228,36 @@ def test_the_tuning_script_and_intake_reach_the_database_over_one_named_network(
     assert set(resolved["services"]["tune"]["networks"]) == {"aegis-db"}
     assert set(resolved["services"]["intake"]["networks"]) == {"default", "aegis-db"}
     # Run with no arguments, the tuning script installs into the rule volume.
-    assert resolved["services"]["tune"]["command"] == ["--once", "--install-dir", "/rules"]
+    assert resolved["services"]["tune"]["command"][:3] == ["--once", "--install-dir", "/rules"]
+
+
+@needs_docker
+def test_each_detector_answers_a_candidate_and_the_tuning_script_only_reads_the_answers():
+    services = config()["services"]
+    mount = lambda name: next((v for v in services[name].get("volumes", []) if v.get("source") == "aegis-verdicts"), None)
+    for name in ("falco", "wazuh-manager", "crowdsec"):
+        assert mount(name) and mount(name)["target"] == "/verdicts" and not mount(name).get("read_only"), name
+    assert mount("tune")["read_only"] and mount("crowdsec-agent") is None
+    command = services["tune"]["command"]
+    assert command[command.index("--candidate-dir") + 1] == "/rules/candidate"
+    assert command[command.index("--verdict-dir") + 1] == "/verdicts"
+    assert services["tune"]["environment"]["AEGIS_TUNE_DETECTORS"] == "falco,wazuh,crowdsec"
+    # The candidate folder exists, owned by the tuning script's user, before any detector starts.
+    assert "/rules/candidate" in " ".join(services["rules-init"]["entrypoint"])
+
+
+def test_every_image_of_ours_starts_from_an_upstream_image_pinned_by_digest():
+    files = sorted((REPO / "deploy/images").glob("*.Dockerfile"))
+    assert {f.name for f in files} >= {"falco.Dockerfile", "crowdsec.Dockerfile", "wazuh-manager.Dockerfile", "wazuh-agent.Dockerfile"}
+    for file in files:
+        froms = re.findall(r"^FROM (\S+)", file.read_text(), re.M)
+        assert froms and all(re.search(r"@sha256:[0-9a-f]{64}$", f) for f in froms), f"{file.name}: {froms}"
+    # The three detectors that prove and load carry the one script that does it.
+    for name in ("falco", "crowdsec", "wazuh-manager"):
+        assert "aegis-rules.sh /usr/local/bin/aegis-rules" in (REPO / f"deploy/images/{name}.Dockerfile").read_text(), name
+
+
+@needs_docker
+def test_the_edge_agent_watches_its_log_folder_even_while_it_is_empty():
+    content = config()["configs"]["crowdsec-acquis-edge"]["content"]
+    assert "force_inotify: true" in content and "/logs/web/*.log" in content
