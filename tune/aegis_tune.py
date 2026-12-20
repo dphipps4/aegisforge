@@ -12,14 +12,16 @@ NOTHING; the run row says which check failed. A preview run renders and proves a
     aegis_tune.py --from-sql              read, render, check floors and prove from the database named by the
                                           PG* variables, claim and write no run row, print the checks as JSON
 
-The database is reached with libpq's own environment variables (PGHOST, PGUSER, PGPASSWORD ...); the
-password is never a command-line argument. Settings (server role to host name, install target) come
+The database login is a connection string in a file of the secrets folder (/run/aegisforge/tune-db,
+the way the intake service gets its own); with no such file, libpq's own environment variables
+(PGHOST, PGUSER, PGPASSWORD ...) decide. The password is never a command-line argument. Settings (server role to host name, install target) come
 from --settings, a YAML or JSON file; role names are the only place a host name appears.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import signal
 import sys
 import time
@@ -36,6 +38,7 @@ from psycopg.types.json import Jsonb  # noqa: E402
 
 from tune import floors, install, prove, render  # noqa: E402
 
+DSN_FILE = "/run/aegisforge/tune-db"
 TABLES = {"falco": "aegis.falco_tuning", "crowdsec": "aegis.crowdsec_tuning", "wazuh": "aegis.wazuh_tuning"}
 LESSON_COLUMNS = ("id::text AS id, slug, title, kind, match, action, reason, seen_count, seen_period, origin, "
                   "floor, enabled, created_at, updated_at")
@@ -44,6 +47,15 @@ LESSON_COLUMNS = ("id::text AS id, slug, title, kind, match, action, reason, see
 # ---------------------------------------------------------------------------------------------
 # Read
 # ---------------------------------------------------------------------------------------------
+def connection_string() -> str:
+    """The database login: the file in the secrets folder when there is one, otherwise nothing, and
+    libpq's own PG* variables decide."""
+    try:
+        return Path(os.environ.get("AEGIS_TUNE_DSN_FILE", DSN_FILE)).read_text().strip()
+    except OSError:
+        return ""
+
+
 def read_lessons(conn: psycopg.Connection) -> list[dict]:
     lessons: list[dict] = []
     with conn.cursor(row_factory=dict_row) as cur:
@@ -231,7 +243,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     settings = load_settings(args.settings)
 
-    with psycopg.connect() as conn:
+    with psycopg.connect(connection_string()) as conn:
         if args.render_only:
             lessons = read_lessons(conn)
             files = render.render_all(lessons, settings)

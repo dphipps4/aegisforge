@@ -225,3 +225,17 @@ def test_render_only_writes_the_files_and_from_sql_prints_the_checks(env, tmp_pa
     report = json.loads(printed)
     assert report["state"] == "installed" and any(c["name"] == "falco.samples" for c in report["checks"])
     assert env["admin"].execute("SELECT count(*) FROM aegis.tuning_run").fetchone()[0] == 0
+
+
+def test_the_login_can_come_from_a_file_in_the_secrets_folder(pg, monkeypatch, tmp_path, capsys):
+    for key in ("PGHOST", "PGPORT", "PGUSER", "PGPASSWORD", "PGDATABASE"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("AEGIS_TUNE_DSN_FILE", str(tmp_path / "absent"))
+    assert aegis_tune.connection_string() == ""
+    with pytest.raises(psycopg.OperationalError):          # no file and no variables: nowhere to connect
+        aegis_tune.main(["--from-sql", "--no-docker", "--allow-unproven"])
+    login = tmp_path / "tune-db"
+    login.write_text(f"postgresql://svc_tune:{PASSWORD}@{pg['host']}:{pg['port']}/postgres\n")
+    monkeypatch.setenv("AEGIS_TUNE_DSN_FILE", str(login))
+    assert aegis_tune.main(["--from-sql", "--no-docker", "--allow-unproven"]) == 0
+    assert json.loads(capsys.readouterr().out)["state"] == "installed"

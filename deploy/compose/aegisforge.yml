@@ -4,7 +4,7 @@
 #   host      once on every Docker host:   Falco, and the Wazuh agent as a container
 #   edge      every host with a web server: the CrowdSec agent, reading the web server's log files
 #   core      one host:                     the Wazuh manager, the CrowdSec engine, alert intake
-#   tune      run when asked, never resident:  docker compose run --rm tune --once --install-dir /rules
+#   tune      run when asked, never resident:  docker compose --profile tune run --rm tune
 #   ntfy      phone push                    (leave it out if you have ntfy already)
 #
 # THIS FILE IS WHAT A CONSUMER INCLUDES, so it holds only what runs from published images with no
@@ -32,6 +32,12 @@
 # SECRETS never sit in this file or in the settings file. AEGIS_SECRETS is a folder (or a volume)
 # mounted read-only at /run/aegisforge, and each service reads its own files there. A service whose
 # secret is missing starts anyway and says what it lacks.
+#
+# THE DATABASE. The aegis tables live in a Postgres of yours (db/schema.sql, then db/roles.sql, in
+# a database of their own). Intake and the tuning script each read a connection string from the
+# secrets folder (intake-db, tune-db) and reach Postgres over the network aegis-db: when your
+# Postgres is a container on this host, add that network to it; when it is elsewhere, the
+# connection string's address is all that matters.
 #
 # IMAGES. Ours default to the released names, at AEGIS_VERSION. This file has no build section, so
 # a published copy needs no checkout. In a checkout, add the build file:
@@ -292,6 +298,9 @@ services:
       # bound to an address.
       AEGIS_INTAKE_BIND: "0.0.0.0"
       AEGIS_INTAKE_PORT: "8480"
+    networks:
+      - default
+      - aegis-db
     ports:
       - { host_ip: "${AEGIS_BIND:-127.0.0.1}", published: "8480", target: 8480 }
     volumes:
@@ -306,13 +315,18 @@ services:
   tune:
     profiles: [tune]
     # Turns your lessons into the detectors' files and proves them. It is not a resident service:
-    #   docker compose -f deploy/compose/aegisforge.yml run --rm tune <command>
+    #   docker compose --profile tune run --rm tune
     image: ${AEGIS_IMAGE_TUNE:-ghcr.io/dphipps4/aegisforge/tune:${AEGIS_VERSION:-edge}}
     mem_limit: 256m
     cap_drop:
       - ALL
     security_opt:
       - no-new-privileges:true
+    # With no arguments it takes the oldest run the console asked for, proves it and installs it.
+    command: ["--once", "--install-dir", "/rules"]
+    # Its database login is the file tune-db in the secrets folder: one line, a connection string.
+    networks:
+      - aegis-db
     volumes:
       - *secrets-mount
       # THE RULE VOLUME. The tuning script writes the whole rendered tree here, exactly as it names
@@ -413,6 +427,11 @@ configs:
         Authorization: "Bearer $${AEGIS_INTAKE_TOKEN}"
       skip_tls_verify: false
       timeout: 10s
+
+networks:
+  # Where intake and the tuning script reach the Postgres that holds the aegis tables.
+  aegis-db:
+    name: ${AEGIS_DB_NETWORK:-aegisforge-db}
 
 volumes:
   aegis-secrets:

@@ -219,3 +219,13 @@ def test_the_server_grade_services_keep_the_same_rules_with_no_variable_set():
     assert found == [], found
     for name in ("vault", "postgres", "console", "wazuh-indexer", "wazuh-dashboard"):
         assert set(resolved["services"][name]["profiles"]) <= set(SERVER_PROFILES), name
+
+
+@needs_docker
+def test_the_tuning_script_and_intake_reach_the_database_over_one_named_network():
+    resolved = config(env={"PATH": subprocess.os.environ["PATH"], "HOME": subprocess.os.environ.get("HOME", "/")})
+    assert resolved["networks"]["aegis-db"]["name"] == "aegisforge-db"
+    assert set(resolved["services"]["tune"]["networks"]) == {"aegis-db"}
+    assert set(resolved["services"]["intake"]["networks"]) == {"default", "aegis-db"}
+    # Run with no arguments, the tuning script installs into the rule volume.
+    assert resolved["services"]["tune"]["command"] == ["--once", "--install-dir", "/rules"]
