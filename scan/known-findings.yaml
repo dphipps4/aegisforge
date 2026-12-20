@@ -1,0 +1,29 @@
+# What the scanner finds in AegisForge's own files, and why each line is still there.
+# tests/test_scan.py reads every text file of this repository with scan/rules.yml and fails unless what
+# it finds is exactly this list: a new finding fails the build, and so does an entry here whose line
+# is gone. An entry is a debt with a reason, never a way to quiet a rule.
+known:
+  - file: deploy/install/agent.remote.sh
+    rule: fetch-and-run
+    holds: "https://install.crowdsec.net | sh"
+    why: >
+      The host installer of the firewall bouncer adds CrowdSec's package source the way CrowdSec
+      documents it, by running their installer straight from the network. The scanner is right about
+      it. It goes when the bouncer's package source is written by this script itself, with the key's
+      fingerprint checked, which needs a server to prove on. The compose application does not use
+      this script.
+  - file: infra/hetzner/modules/server/cloud-init.yaml.tftpl
+    rule: fetch-and-run
+    holds: "https://tailscale.com/install.sh | sh"
+    why: >
+      A new server's first boot joins the administration network by running that network's
+      installer straight from the network, as its vendor documents. The scanner is right about it.
+      It goes when the server image carries the package already, or the package source and its key
+      are written by this file itself. The engine found this line on 2026-12-20; a first list of
+      file endings had passed the file over, which is why every text file is read now.
+
+# Files that are DATA about attacks, not scripts that run: each holds the text of commands an
+# attacker would use, as samples a lesson is proved against. They are not read as the project's scripts.
+data:
+  - tune/seed_data.py
+  - db/seed_tuning.sql

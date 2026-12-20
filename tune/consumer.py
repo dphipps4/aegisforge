@@ -10,6 +10,7 @@ their repository; nothing in it is a secret.
     rules/falco/*.yaml         their own Falco rules, macros and lists
     rules/wazuh/*.xml          their own Wazuh rules, ids 102000 to 109999
     rules/crowdsec/scenarios/*.yaml   their own CrowdSec scenarios
+    rules/scan/*.yaml          their own rules for the scanner (semgrep's format); only the scanner reads them
     hooks.yaml                 what the response ladder calls on trip and on release
 
 A rule file brings what is truly theirs. It may not quiet, lower or switch off anything it did not
@@ -50,6 +51,7 @@ class Folder:
         self.rule_samples: list[dict] = []          # samples for their Wazuh rule files
         self.replays: dict[str, list[dict]] = {"crowdsec": [], "falco": []}   # see tune/replay.py
         self.hooks: dict[str, list[dict]] = {}
+        self.scan_rules: list[str] = []             # names under rules/scan/, read only by the scanner
         if not self.root.is_dir():
             self.problems.append(f"{self.root} is not a folder")
             return
@@ -164,8 +166,17 @@ class Folder:
                     self.problems.append(f"{where}: cannot be read: {error}")
         for path in sorted(base.rglob("*")) if base.is_dir() else []:
             relative = path.relative_to(base)
-            if path.is_file() and not any(str(relative.parent) == folder for folder in wanted) and not path.name.startswith("."):
-                self.problems.append(f"rules/{relative}: is not in rules/falco, rules/wazuh or rules/crowdsec/scenarios, so nothing reads it")
+            if not path.is_file() or path.name.startswith(".") or any(str(relative.parent) == folder for folder in wanted):
+                continue
+            if str(relative.parent) == "scan":
+                # The scanner's own rules. They are not installed into a detector: the scan profile mounts
+                # this folder and reads them itself, and leaves out, by name, any its engine cannot load.
+                if path.suffix in (".yaml", ".yml") and FILE_NAME.fullmatch(path.name):
+                    self.scan_rules.append(path.name)
+                else:
+                    self.problems.append(f"rules/{relative}: a rule file here ends in .yaml or .yml and has a plain name")
+                continue
+            self.problems.append(f"rules/{relative}: is not in rules/falco, rules/wazuh, rules/crowdsec/scenarios or rules/scan, so nothing reads it")
         names = {name.split("/", 1)[1] for name in self.rules if name.startswith("wazuh/")}
         for sample in self.rule_samples:
             if sample["rule_file"] not in names:

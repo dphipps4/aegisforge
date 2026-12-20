@@ -226,7 +226,9 @@ def test_the_server_grade_services_keep_the_same_rules_with_no_variable_set():
 def test_the_tuning_script_and_intake_reach_the_database_over_one_named_network():
     resolved = config(env={"PATH": subprocess.os.environ["PATH"], "HOME": subprocess.os.environ.get("HOME", "/")})
     assert resolved["networks"]["aegis-db"]["name"] == "aegisforge-db"
-    assert set(resolved["services"]["tune"]["networks"]) == {"aegis-db"}
+    # The tuning script also reaches the scanner, over a network with no route out. It has no default network.
+    assert set(resolved["services"]["tune"]["networks"]) == {"aegis-db", "aegis-scan"}
+    assert resolved["networks"]["aegis-scan"]["internal"] is True
     assert set(resolved["services"]["intake"]["networks"]) == {"default", "aegis-db"}
     # Run with no arguments, the tuning script installs into the rule volume.
     assert resolved["services"]["tune"]["command"][:3] == ["--once", "--install-dir", "/rules"]

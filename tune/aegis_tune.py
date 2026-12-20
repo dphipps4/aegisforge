@@ -39,7 +39,7 @@ import yaml  # noqa: E402
 from psycopg.rows import dict_row  # noqa: E402
 from psycopg.types.json import Jsonb  # noqa: E402
 
-from tune import bundle, consumer, floors, install, prove, render  # noqa: E402
+from tune import bundle, consumer, floors, install, prove, render, scan_ask  # noqa: E402
 
 DSN_FILE = "/run/aegisforge/tune-db"
 TABLES = {"falco": "aegis.falco_tuning", "crowdsec": "aegis.crowdsec_tuning", "wazuh": "aegis.wazuh_tuning"}
@@ -114,7 +114,8 @@ def run_pipeline(lessons: list[dict], settings: dict | None, installer: install.
                  preview: bool = False, docker: bool = True, allow_unproven: bool = False,
                  runner: prove.Runner = prove.subprocess_runner,
                  detectors: prove.Detectors | None = None, signing_key: Path | None = None,
-                 folder: consumer.Folder | None = None) -> dict[str, Any]:
+                 folder: consumer.Folder | None = None, scan_url: str | None = None,
+                 scan_post: scan_ask.Post = scan_ask.http_post) -> dict[str, Any]:
     """Everything but the database. `folder` is the consumer's own folder, when there is one: its rule
     files go in beside the rendered ones, and the floors hold for them too. Returns {"state", "files", "rendered", "checks", "error", "installed"}."""
     cfg = render.merged_settings(settings)
@@ -153,6 +154,11 @@ def run_pipeline(lessons: list[dict], settings: dict | None, installer: install.
         out["error"] = ("A proof could not run, so nothing was installed: "
                         + "; ".join(f"{c['name']}: {c['detail']}" for c in unrun))
         return out
+
+    # The sealed scanner reads what is about to be installed, when there is one. It reports and never
+    # blocks: its entry is in the checks and the preview, and the install goes on whatever it says.
+    if scan_url is not None:
+        out["checks"].append(scan_ask.check(rendered, scan_url, scan_post))
 
     if preview or installer is None:
         out["checks"].append(prove.result("install", True, "preview: rendered and proved, nothing installed"))
@@ -210,7 +216,8 @@ def record(conn: psycopg.Connection, run_id: str, outcome: dict, changes: list[d
 def process_once(conn: psycopg.Connection, settings: dict | None, installer: install.Installer | None, *,
                  docker: bool = True, allow_unproven: bool = False, runner: prove.Runner = prove.subprocess_runner,
                  log=print, detectors: prove.Detectors | None = None, signing_key: Path | None = None,
-                 config_dir: str | Path | None = None) -> str | None:
+                 config_dir: str | Path | None = None, scan_url: str | None = None,
+                 scan_post: scan_ask.Post = scan_ask.http_post) -> str | None:
     """Take the oldest asked run and finish it. Returns its final state, or None when nothing was asked.
     With a consumer's folder, its lessons are first made equal in the tables (by slug, origin consumer);
     a folder that is malformed changes nothing in the tables and the run is refused."""
@@ -226,7 +233,7 @@ def process_once(conn: psycopg.Connection, settings: dict | None, installer: ins
         lessons = read_lessons(conn)
         outcome = run_pipeline(lessons, settings, installer, preview=run["preview"], docker=docker,
                                allow_unproven=allow_unproven, runner=runner, detectors=detectors,
-                               signing_key=signing_key, folder=folder)
+                               signing_key=signing_key, folder=folder, scan_url=scan_url, scan_post=scan_post)
         changes = describe_changes(lessons, last_installed(conn), outcome["rendered"]) if outcome["rendered"] else []
     except Exception as error:   # the row must never be left 'running'
         outcome, changes = {"state": "failed", "files": {}, "error": f"The tuning script crashed: {error}",
@@ -355,7 +362,7 @@ def main(argv: list[str] | None = None) -> int:
         while True:
             state = process_once(conn, settings, installer, docker=not args.no_docker,
                                  allow_unproven=args.allow_unproven, detectors=detectors, signing_key=signing_key,
-                                 config_dir=config_dir)
+                                 config_dir=config_dir, scan_url=os.environ.get("AEGIS_SCAN_URL"))
             if args.once:
                 return 0 if state in (None, "installed") else 1
             if state is None:
