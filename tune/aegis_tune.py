@@ -39,7 +39,7 @@ import yaml  # noqa: E402
 from psycopg.rows import dict_row  # noqa: E402
 from psycopg.types.json import Jsonb  # noqa: E402
 
-from tune import floors, install, prove, render  # noqa: E402
+from tune import bundle, floors, install, prove, render  # noqa: E402
 
 DSN_FILE = "/run/aegisforge/tune-db"
 TABLES = {"falco": "aegis.falco_tuning", "crowdsec": "aegis.crowdsec_tuning", "wazuh": "aegis.wazuh_tuning"}
@@ -113,7 +113,7 @@ def describe_changes(lessons: list[dict], previous: dict | None, files: dict[str
 def run_pipeline(lessons: list[dict], settings: dict | None, installer: install.Installer | None, *,
                  preview: bool = False, docker: bool = True, allow_unproven: bool = False,
                  runner: prove.Runner = prove.subprocess_runner,
-                 detectors: prove.Detectors | None = None) -> dict[str, Any]:
+                 detectors: prove.Detectors | None = None, signing_key: Path | None = None) -> dict[str, Any]:
     """Everything but the database. Returns {"state", "files", "rendered", "checks", "error", "installed"}."""
     cfg = render.merged_settings(settings)
     out: dict[str, Any] = {"state": "failed", "files": {}, "rendered": {}, "checks": [], "error": "", "installed": None}
@@ -150,12 +150,25 @@ def run_pipeline(lessons: list[dict], settings: dict | None, installer: install.
         out["checks"].append(prove.result("install", True, "preview: rendered and proved, nothing installed"))
         out["state"] = "installed"
         return out
+    # For other hosts: a signed manifest of exactly these files, staged before the install and put in
+    # place after it. A signing failure stops here, so the core host never runs rules the others cannot get.
+    version = None
+    if signing_key is not None and isinstance(installer, install.LocalDirectory):
+        try:
+            version = bundle.publish(installer.target, rendered, signing_key)
+        except (bundle.Refused, OSError) as error:
+            out["checks"].append(prove.result("publish", False, str(error)))
+            out["error"] = f"Nothing installed: {error}"
+            return out
     try:
         out["installed"] = installer.install(rendered)
     except install.InstallError as error:
         out["checks"].append(prove.result("install", False, str(error)))
-        out["error"] = f"Install failed: {error}. Servers not yet reached stay on their previous files."
+        out["error"] = f"Install failed: {error}."
         return out
+    if version:
+        bundle.commit(installer.target)
+        out["checks"].append(prove.result("publish", True, f"signed manifest version {version} published for the other hosts"))
     changed = len(out["installed"]["changed"])
     removed = len(out["installed"].get("removed", []))
     out["checks"].append(prove.result("install", True, f"{changed} files written, "
@@ -188,7 +201,7 @@ def record(conn: psycopg.Connection, run_id: str, outcome: dict, changes: list[d
 
 def process_once(conn: psycopg.Connection, settings: dict | None, installer: install.Installer | None, *,
                  docker: bool = True, allow_unproven: bool = False, runner: prove.Runner = prove.subprocess_runner,
-                 log=print, detectors: prove.Detectors | None = None) -> str | None:
+                 log=print, detectors: prove.Detectors | None = None, signing_key: Path | None = None) -> str | None:
     """Take the oldest asked run and finish it. Returns its final state, or None when nothing was asked."""
     run = claim_next(conn)
     if not run:
@@ -196,7 +209,8 @@ def process_once(conn: psycopg.Connection, settings: dict | None, installer: ins
     try:
         lessons = read_lessons(conn)
         outcome = run_pipeline(lessons, settings, installer, preview=run["preview"], docker=docker,
-                               allow_unproven=allow_unproven, runner=runner, detectors=detectors)
+                               allow_unproven=allow_unproven, runner=runner, detectors=detectors,
+                               signing_key=signing_key)
         changes = describe_changes(lessons, last_installed(conn), outcome["rendered"]) if outcome["rendered"] else []
     except Exception as error:   # the row must never be left 'running'
         outcome, changes = {"state": "failed", "files": {}, "error": f"The tuning script crashed: {error}",
@@ -215,16 +229,15 @@ def load_settings(path: str | None) -> dict:
 
 
 def make_installer(settings: dict, install_dir: str | None) -> install.Installer:
-    if install_dir:
-        return install.LocalDirectory(install_dir)
+    """Where the rendered files go on THIS host. Other hosts pull them (tune/pull.py); nothing is pushed."""
     cfg = settings.get("install", {})
+    target = install_dir or (cfg.get("dir") if cfg.get("mode") == "local" else None)
+    if target:
+        return install.LocalDirectory(target)
     if cfg.get("mode") == "remote":
-        merged = render.merged_settings(settings)
-        return install.Remote(merged["hosts"], user=cfg.get("user", "aegis-tune"), key=cfg.get("key"),
-                              reload=cfg.get("reload"))
-    if cfg.get("mode") == "local" and cfg.get("dir"):
-        return install.LocalDirectory(cfg["dir"])
-    raise SystemExit("No install target: pass --install-dir DIR, or set install.mode in the settings file.")
+        raise SystemExit("install.mode remote is gone: rules are no longer pushed over SSH. Install on this host with "
+                         "--install-dir DIR; every other host pulls a signed manifest (tune/pull.py).")
+    raise SystemExit("No install target: pass --install-dir DIR, or set install.mode local and install.dir in the settings file.")
 
 
 def write_files(directory: str, files: dict[str, str]) -> None:
@@ -264,6 +277,10 @@ def main(argv: list[str] | None = None) -> int:
             parser.error(f"unknown detector: {', '.join(unknown)}")
         detectors = prove.Detectors(args.candidate_dir, args.verdict_dir, names, wait=args.verdict_wait)
 
+    # The key the core host signs its rules with, when it has one. A single host needs none.
+    signing_key = Path(os.environ.get("AEGIS_RULES_SIGNING_KEY", "/run/aegisforge/rules-signing-key"))
+    signing_key = signing_key if signing_key.is_file() else None
+
     with psycopg.connect(connection_string()) as conn:
         if args.render_only:
             lessons = read_lessons(conn)
@@ -286,7 +303,7 @@ def main(argv: list[str] | None = None) -> int:
         signal.signal(signal.SIGTERM, lambda *_: stop.update(now=True))
         while True:
             state = process_once(conn, settings, installer, docker=not args.no_docker,
-                                 allow_unproven=args.allow_unproven, detectors=detectors)
+                                 allow_unproven=args.allow_unproven, detectors=detectors, signing_key=signing_key)
             if args.once:
                 return 0 if state in (None, "installed") else 1
             if state is None:

@@ -13,7 +13,7 @@ REPO = Path(__file__).resolve().parents[1]
 COMPOSE = REPO / "deploy" / "compose"
 APP = COMPOSE / "aegisforge.yml"
 ENV = COMPOSE / "aegisforge.example.env"
-PROFILES = ("host", "edge", "core", "tune", "ntfy")
+PROFILES = ("host", "edge", "core", "tune", "ntfy", "pull")
 SERVER = COMPOSE / "aegisforge.server.yml"
 SERVER_PROFILES = ("vault", "db", "console", "index")
 # The sets the documents name: each profile alone, a laptop, a laptop with its extras, everything.
@@ -261,3 +261,20 @@ def test_every_image_of_ours_starts_from_an_upstream_image_pinned_by_digest():
 def test_the_edge_agent_watches_its_log_folder_even_while_it_is_empty():
     content = config()["configs"]["crowdsec-acquis-edge"]["content"]
     assert "force_inotify: true" in content and "/logs/web/*.log" in content
+
+
+@needs_docker
+def test_rules_reach_another_host_by_its_own_puller_and_intake_only_reads_them():
+    services = config()["services"]
+    rules = lambda name: next(v for v in services[name]["volumes"] if v.get("source") == "aegis-rules")
+    puller = services["rules-puller"]
+    assert puller["profiles"] == ["pull"] and puller["entrypoint"] == ["python3", "/opt/aegisforge/tune/pull.py"]
+    assert not rules("rules-puller").get("read_only") and rules("intake")["read_only"]
+    assert puller["environment"]["AEGIS_RULES_URL"] == "http://intake:8480"
+    # It publishes no port and holds no socket: nothing connects in to a host for tuning.
+    assert not puller.get("ports") and all("docker.sock" not in str(v.get("source")) for v in puller["volumes"])
+
+
+def test_nothing_pushes_rules_over_ssh_any_more():
+    assert "class Remote" not in (REPO / "tune/install.py").read_text()
+    assert "rsync" not in (REPO / "tune/install.py").read_text() + (REPO / "tune/aegis_tune.py").read_text()

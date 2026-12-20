@@ -185,3 +185,64 @@ def test_the_http_door_needs_the_token_and_routes_each_detector(tmp_path, receiv
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_the_published_rules_are_served_read_only_behind_their_own_token(tmp_path, receivers):
+    from http.server import ThreadingHTTPServer
+    intake = wired(tmp_path, receivers)
+    rules = tmp_path / "rules"
+    (rules / "falco").mkdir(parents=True)
+    (rules / "falco/aegis_overrides.yaml").write_text("[]\n")
+    (rules / "falco/not-listed.yaml").write_text("secret draft\n")
+    (rules / "manifest.json").write_text(json.dumps({"version": "v1", "files": {"falco/aegis_overrides.yaml": "x"}}))
+    (rules / "manifest.json.sig").write_text("SIGNATURE")
+    intake.config.rules_dir, intake.config.rules_token_file = rules, tmp_path / "rules-token"
+    server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(intake))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+
+    def get(path, token=None):
+        req = urllib.request.Request(base + path, headers={"Authorization": f"Bearer {token}"} if token else {})
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return r.status, r.read()
+        except urllib.error.HTTPError as exc:
+            return exc.code, exc.read()
+
+    try:
+        assert get("/v1/rules/manifest", token="anything")[0] == 503, "with no rules token installed nothing is served"
+        (tmp_path / "rules-token").write_text("rules-reader\n")
+        assert get("/v1/rules/manifest")[0] == 401
+        assert get("/v1/rules/manifest", token=INTAKE_TOKEN)[0] == 401, "the alert token does not read rules"
+        assert get("/v1/rules/manifest", token="rules-reader") == (200, (rules / "manifest.json").read_bytes())
+        assert get("/v1/rules/manifest.sig", token="rules-reader") == (200, b"SIGNATURE")
+        assert get("/v1/rules/files/falco/aegis_overrides.yaml", token="rules-reader") == (200, b"[]\n")
+        # Only what the manifest lists: not another file in the folder, and nothing above it.
+        assert get("/v1/rules/files/falco/not-listed.yaml", token="rules-reader")[0] == 404
+        assert get("/v1/rules/files/../rules-token", token="rules-reader")[0] == 404
+        assert get("/v1/rules/files/manifest.json", token="rules-reader")[0] == 404
+        # And the rules token posts no alert.
+        req = urllib.request.Request(base + "/v1/wazuh", data=json.dumps(wazuh()).encode(), method="POST",
+                                     headers={"Authorization": "Bearer rules-reader", "Content-Type": "application/json"})
+        with pytest.raises(urllib.error.HTTPError) as refused:
+            urllib.request.urlopen(req, timeout=10)
+        assert refused.value.code == 401
+        # A puller that refused what it was offered says so with the same token, and every channel hears.
+        def refused_post(token):
+            req = urllib.request.Request(base + "/v1/rules/refused", method="POST",
+                                         data=json.dumps({"host": "web", "reason": "falco/aegis_overrides.yaml differs"}).encode(),
+                                         headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+            try:
+                with urllib.request.urlopen(req, timeout=10) as r:
+                    return r.status, json.loads(r.read())
+            except urllib.error.HTTPError as exc:
+                return exc.code, {}
+        assert refused_post("wrong")[0] == 401 and not receivers["ntfy"].requests
+        status, body = refused_post("rules-reader")
+        assert status == 200 and "ntfy" in body["told"]
+        said = json.dumps(receivers["ntfy"].requests[0])
+        assert "Rules refused on web" in said and "aegis_overrides.yaml differs" in said
+        assert not intake.db.alerts, "a refusal is told, not stored as a detector's alert"
+    finally:
+        server.shutdown()
+        server.server_close()

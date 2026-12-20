@@ -4,6 +4,7 @@
 #   host      once on every Docker host:   Falco, and the Wazuh agent as a container
 #   edge      every host with a web server: the CrowdSec agent, reading the web server's log files
 #   core      one host:                     the Wazuh manager, the CrowdSec engine, alert intake
+#   pull      every host that is NOT the core host: pulls the rules the core host published
 #   tune      run when asked, never resident:  docker compose --profile tune run --rm tune
 #   ntfy      phone push                    (leave it out if you have ntfy already)
 #
@@ -50,6 +51,12 @@
 # every detector asked has said yes does the tuning script install; then Falco reads its folder by
 # itself, and the same script in the manager and in CrowdSec loads theirs.
 #
+# SEVERAL HOSTS. Nothing is pushed and no host accepts a connection for tuning. With the file
+# rules-signing-key in the core host's secrets folder (an OpenSSH private key: ssh-keygen -t ed25519),
+# the tuning script signs a manifest of what it installed; intake serves it; and the pull profile
+# on every other host fetches it, checks it against rules-signing-key.pub, and writes that host's
+# own rule volume (tune/bundle.py, tune/pull.py).
+#
 # NOTHING HERE MOUNTS A FILE FROM A CHECKOUT, reads an env_file or has a build section: publishing
 # refuses or breaks each of them (measured 2026-12-19). tests/test_one_compose_application.py holds
 # that line.
@@ -61,7 +68,7 @@ x-secrets-mount: &secrets-mount ${AEGIS_SECRETS:-aegis-secrets}:/run/aegisforge:
 services:
   # ==== the rule volume's folders ================================================================
   rules-init:
-    profiles: [host, edge, core, tune]
+    profiles: [host, edge, core, tune, pull]
     # Runs once and exits: it makes the folders of the rule volume and hands them to the tuning
     # script's user. Falco watches a folder for new files only if the folder is there when it
     # starts (measured 2026-12-19), so the folders exist before any detector does.
@@ -286,6 +293,8 @@ services:
     volumes:
       # The token, the database login and each channel's secret, read-only.
       - *secrets-mount
+      # The rules the tuning script published, which it serves to the other hosts' pullers.
+      - aegis-rules:/rules:ro
       # The spool and the channel cache: the only place it writes.
       - aegis-intake:/var/lib/aegisforge
     tmpfs:
@@ -320,6 +329,35 @@ services:
       # The detectors' answers, which it only reads.
       - aegis-verdicts:/verdicts:ro
       - aegis-tune:/var/lib/aegisforge
+    depends_on:
+      rules-init:
+        condition: service_completed_successfully
+
+  # ==== pull: every host that is NOT the core host ===============================================
+  rules-puller:
+    profiles: [pull]
+    # Keeps this host's rule volume equal to what the core host published. It asks the core host's
+    # intake for a signed manifest, checks the signature with the PUBLIC key in the secrets folder
+    # (rules-signing-key.pub) and every file against the checksum that manifest states, and only
+    # then writes. A changed byte anywhere is refused whole and the rules in place stay. Nothing
+    # connects in to this host. Not on the core host: there the tuning script writes this volume.
+    image: ${AEGIS_IMAGE_TUNE:-ghcr.io/dphipps4/aegisforge/tune:${AEGIS_VERSION:-edge}}
+    restart: unless-stopped
+    mem_limit: 64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    entrypoint: ["python3", "/opt/aegisforge/tune/pull.py"]
+    environment:
+      # The core host's intake, on the private network. Its token is the file rules-token.
+      AEGIS_RULES_URL: ${AEGIS_RULES_URL:-http://intake:8480}
+      AEGIS_RULES_PULL_INTERVAL: ${AEGIS_RULES_PULL_INTERVAL:-30}
+      # The name this host goes by when it tells the core host it refused the rules it was offered.
+      AEGIS_HOST_NAME: ${AEGIS_AGENT_NAME:-aegis-host}
+    volumes:
+      - *secrets-mount
+      - aegis-rules:/rules
     depends_on:
       rules-init:
         condition: service_completed_successfully

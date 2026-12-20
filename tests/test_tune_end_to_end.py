@@ -258,3 +258,33 @@ def test_a_candidate_no_detector_answered_is_not_installed_unless_told_to(tmp_pa
     silent, _ = standing_in(tmp_path / "a", {}, wait=2)
     out = aegis_tune.run_pipeline(seed_lessons(), None, install.LocalDirectory(tmp_path / "live"), detectors=silent)
     assert out["state"] == "failed" and "could not run" in out["error"] and not (tmp_path / "live").exists()
+
+
+def test_with_a_signing_key_a_good_run_publishes_a_signed_manifest_of_what_it_installed(tmp_path):
+    from test_tune_support import seed_lessons
+    from tune import bundle, install
+    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(tmp_path / "key")], check=True)
+    live = tmp_path / "live"
+    out = aegis_tune.run_pipeline(seed_lessons(), None, install.LocalDirectory(live), docker=False, allow_unproven=True,
+                                  signing_key=tmp_path / "key")
+    assert out["state"] == "installed" and any(c["name"] == "publish" and c["ok"] for c in out["checks"])
+    manifest = (live / "manifest.json").read_bytes()
+    bundle.verify(manifest, (live / "manifest.json.sig").read_bytes(), (tmp_path / "key.pub").read_text())
+    listed = json.loads(manifest)["files"]
+    assert set(listed) == set(out["rendered"]) and all((live / p).is_file() for p in listed)
+    assert not list(live.glob("*.part"))
+
+
+def test_when_signing_fails_nothing_is_installed_on_the_core_host_either(tmp_path):
+    from test_tune_support import seed_lessons
+    from tune import install
+    (tmp_path / "key").write_text("not a key\n")
+    out = aegis_tune.run_pipeline(seed_lessons(), None, install.LocalDirectory(tmp_path / "live"), docker=False,
+                                  allow_unproven=True, signing_key=tmp_path / "key")
+    assert out["state"] == "failed" and "could not sign" in out["error"]
+    assert not any((tmp_path / "live").rglob("*.yaml")) and not (tmp_path / "live/manifest.json").exists()
+
+
+def test_the_remote_install_mode_is_gone_and_says_what_replaced_it():
+    with pytest.raises(SystemExit, match="no longer pushed over SSH"):
+        aegis_tune.make_installer({"install": {"mode": "remote"}}, None)

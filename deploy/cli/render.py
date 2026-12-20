@@ -139,11 +139,21 @@ def render(settings: dict) -> dict[str, str]:
               ("RUNG2_MODE", str(get(settings, "ladder.rung2_mode", "automatic"))), ("PRODUCT_LOGIN", login),
               ("RW_GROUP", "app_rw"), ("RO_GROUP", "app_ro"), ("INTAKE_URL", f"http://{security}:8480"),
               ("INTAKE_TOKEN_FILE", "/run/aegisforge/intake-token"), ("EVIDENCE_REMOTE", str(get(settings, "ladder.evidence_remote", "")))]
+    # What the one application reads (deploy/compose/aegisforge.yml), for each server role's wrapper:
+    # the address this server publishes on, where the secrets and certificates are, and where the
+    # security server's manager, CrowdSec engine, intake, Vault and the database are reached.
+    def placed(own: str, admin: str = "127.0.0.1") -> list[tuple[str, str]]:
+        return [("AEGIS_BIND", own), ("AEGIS_BIND_ADMIN", admin), ("AEGIS_SECRETS", "/run/aegisforge"),
+                ("AEGIS_TLS", "/etc/aegisforge/tls"), ("AEGIS_MANAGER", security),
+                ("AEGIS_LAPI_URL", f"http://{security}:8080"), ("AEGIS_RULES_URL", f"http://{security}:8480"),
+                ("AEGIS_VAULT_ADDR", f"https://{security}:8200"), ("AEGIS_DB_HOST", data)]
     return {
-        "web.env": env_file("Variables for deploy/compose/web.yml", shared + [
+        "web.env": env_file("Variables for deploy/compose/web.yml", shared + placed(web) + [
+            ("AEGIS_AGENT_NAME", "web"), ("AEGIS_CROWDSEC_AGENT_NAME", "web-agent"), ("AEGIS_WEB_LOGS", "/var/log/aegisforge/nginx"),
             ("DEMO_SERVER_NAME", demo), ("CONSOLE_SERVER_NAME", console), ("GOOGLE_ALLOWED_DOMAIN", allowed_domain)]),
-        "data.env": env_file("Variables for deploy/compose/data.yml", shared + backups),
-        "security.env": env_file("Variables for deploy/compose/security.yml", shared + [
+        "data.env": env_file("Variables for deploy/compose/data.yml", shared + placed(data) + [("AEGIS_AGENT_NAME", "data")] + backups),
+        "security.env": env_file("Variables for deploy/compose/security.yml", shared + placed(security, admin_ip) + [
+            ("AEGIS_AGENT_NAME", "security"), ("AEGIS_CROWDSEC_AGENTS", "web-agent"),
             ("SECURITY_ADMIN_IP", admin_ip), ("WAZUH_OIDC_BASE_URL", str(get(settings, "admin.dashboard_url", f"https://security.{domain}"))),
             ("DASHBOARD_CONFIG", "opensearch_dashboards.oidc.yml"), ("NTFY_BASE_URL", str(get(settings, "names.ntfy_url", f"https://ntfy.{domain}"))),
             ("NTFY_UPSTREAM_BASE_URL", str(get(settings, "names.ntfy_upstream", "https://ntfy.sh")))]),
