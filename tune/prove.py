@@ -104,7 +104,7 @@ def replay_offline(rules_xml: str, sample: dict, settings: dict) -> tuple[str, i
     if via == "syscheck":
         event = json.loads(sample["line"])
         sid, agent, text = str(event["sid"]), event["agent"], ""
-        fields = {"file": event["file"], "changed_attributes": event["changed_attributes"],
+        fields = {"file": render.in_data_dir(event["file"], settings), "changed_attributes": event["changed_attributes"],
                   "size_before": event["size_before"]}
     else:
         sid, agent, text, fields = str(expect.get("sid", 510)), expect["agent"], sample["line"], {}
@@ -131,6 +131,10 @@ def replay_offline(rules_xml: str, sample: dict, settings: dict) -> tuple[str, i
 def judge_wazuh(lesson: dict, sample: dict, rule: str, level: int, own_id: int) -> str | None:
     """None when the sample landed where it must, otherwise a sentence."""
     expect = sample["expect"]
+    if expect.get("any"):          # a line that only leads up to a burst's last one
+        return None
+    if expect.get("not_rule"):     # one short of a burst's count: its rule must not have fired yet
+        return (f"rule {rule} fired one line short of its count" if rule == expect["not_rule"] else None)
     if sample["kind"] == "ours":
         wanted = str(expect.get("rule", own_id))
         if rule != wanted or level > 5 or level >= 10:
@@ -143,15 +147,17 @@ def judge_wazuh(lesson: dict, sample: dict, rule: str, level: int, own_id: int) 
     return None
 
 
-def prove_wazuh_offline(files: dict[str, str], lessons: list[dict], settings: dict) -> dict:
+def prove_wazuh_offline(files: dict[str, str], lessons: list[dict], settings: dict,
+                        extra: list[tuple[dict, dict]] | None = None) -> dict:
+    """`extra` are the file-integrity and rootcheck samples of a consumer's own rule files."""
     ids = render.wazuh_rule_ids(lessons)
     checked, problems = 0, []
-    for lesson, sample in samples_of(lessons, "wazuh"):
+    for lesson, sample in samples_of(lessons, "wazuh") + list(extra or []):
         if sample["expect"].get("via", "logtest") == "logtest":
             continue
         rule, level = replay_offline(files["wazuh/local_rules.xml"], sample, settings)
         checked += 1
-        why = judge_wazuh(lesson, sample, rule, level, ids[lesson["slug"]])
+        why = judge_wazuh(lesson, sample, rule, level, ids.get(lesson["slug"], 0))
         if why:
             problems.append(f"{lesson['slug']} ({sample['kind']}): {why}")
     if problems:
@@ -183,7 +189,12 @@ def parse_logtest(output: str) -> list[tuple[str | None, int | None]]:
 def logtest_pairs(lessons: list[dict], extra: list[tuple[dict, dict]] | None = None) -> list[tuple[dict, dict]]:
     """The Wazuh samples the real tester replays: syslog and JSON lines. `extra` are the samples of a
     consumer's own rule files, which name the rule and level each line must reach."""
-    return [(l, s) for l, s in samples_of(lessons, "wazuh") if s["expect"].get("via", "logtest") == "logtest"] + list(extra or [])
+    extra = list(extra or [])
+    # Bursts go first: the tester counts across the lines of one session, so a line replayed before a
+    # burst would count toward it and its rule would fire early.
+    return ([p for p in extra if p[1].get("burst")]
+            + [(l, s) for l, s in samples_of(lessons, "wazuh") if s["expect"].get("via", "logtest") == "logtest"]
+            + [p for p in extra if not p[1].get("burst")])
 
 
 def judge_logtest(name: str, out: str, pairs: list[tuple[dict, dict]], lessons: list[dict], where: str) -> dict:
@@ -439,13 +450,14 @@ class Detectors:
 
 def prove(files: dict[str, str], lessons: list[dict], settings: dict | None = None, *,
           runner: Runner = subprocess_runner, docker: bool = True, detectors: Detectors | None = None,
-          extra: list[tuple[dict, dict]] | None = None, replays: dict[str, list[dict]] | None = None) -> list[dict]:
+          extra: list[tuple[dict, dict]] | None = None, replays: dict[str, list[dict]] | None = None,
+          offline_extra: list[tuple[dict, dict]] | None = None) -> list[dict]:
     cfg = render.merged_settings(settings)
     replays = replays or {}
     wanted = [(n, replays.get(d) or []) for d, n in (("crowdsec", "crowdsec.explain"), ("falco", "falco.live"))]
     checks = [
         prove_wazuh_wellformed(files),
-        prove_wazuh_offline(files, lessons, cfg),
+        prove_wazuh_offline(files, lessons, cfg, offline_extra),
         prove_falco_yaml(files),
         prove_falco_samples(lessons),
         prove_crowdsec_yaml(files),

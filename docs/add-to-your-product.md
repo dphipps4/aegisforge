@@ -132,7 +132,8 @@ Then prove it:
 |---|---|
 | `lessons/*.yaml` | your lessons: what is normal for your product, each with its reason |
 | `samples/*.json` | a line of yours that must stay quiet, and the look-alike that must still alarm |
-| `rules/falco/`, `rules/wazuh/`, `rules/crowdsec/scenarios/` | detector rules that are truly yours |
+| `rules/falco/`, `rules/wazuh/`, `rules/crowdsec/` | detector rules that are yours, including the ones you ran before: your rule numbers, your overrides and your whitelists are kept ([configuration](configuration.md#a-product-that-ran-these-detectors-before)) |
+| `settings.yaml` | what your servers and folders are called |
 | `rules/scan/` | rules of your own for the scanner |
 | `hooks.yaml` | what the response ladder calls in your product when it trips and when it releases |
 

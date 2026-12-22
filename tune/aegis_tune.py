@@ -120,6 +120,13 @@ def run_pipeline(lessons: list[dict], settings: dict | None, installer: install.
     files go in beside the rendered ones, and the floors hold for them too. Returns {"state", "files", "rendered", "checks", "error", "installed"}."""
     cfg = render.merged_settings(settings)
     out: dict[str, Any] = {"state": "failed", "files": {}, "rendered": {}, "checks": [], "error": "", "installed": None}
+    # The numbers the folder's own Wazuh rules use are theirs: a lesson of ours on one of them, unless
+    # it is a floor, stands aside, because their rule of that number is that rule (render.TAKEN_IDS).
+    render.TAKEN_IDS = folder.wazuh_ids() if folder is not None and not folder.problems else set()
+    aside = [l for l in lessons if render.stands_aside(l)]
+    lessons = [l for l in lessons if not render.stands_aside(l)]
+    if folder is not None:
+        folder.aside = [f"{l['slug']} ({l['action']['rule_id']})" for l in aside]
     try:
         rendered = render.render_all(lessons, cfg)
     except Exception as error:  # a malformed lesson is a failed run with a sentence, not a crash
@@ -127,7 +134,9 @@ def run_pipeline(lessons: list[dict], settings: dict | None, installer: install.
         out["error"] = out["checks"][-1]["detail"]
         return out
     if folder is not None and not folder.problems:
-        rendered = folder.add_rules(rendered)
+        rendered = folder.add_rules(rendered, {int(l["action"]["rule_id"]): l["title"] for l in lessons
+                                               if l["detector"] == "wazuh" and l.get("floor") and l.get("enabled", True)
+                                               and l["action"].get("rule_id")})
     out["rendered"], out["files"] = rendered, render.checksums(rendered)
     out["checks"].append(prove.result("render", True, f"{len(rendered)} files rendered"))
 
@@ -143,6 +152,7 @@ def run_pipeline(lessons: list[dict], settings: dict | None, installer: install.
 
     proofs = prove.prove(rendered, lessons, cfg, runner=runner, docker=docker, detectors=detectors,
                          extra=folder.logtest_pairs() if folder is not None else None,
+                         offline_extra=folder.offline_pairs() if folder is not None else None,
                          replays=folder.replays if folder is not None else None)
     out["checks"] += proofs
     failed = [c for c in proofs if c["ok"] is False]
@@ -280,6 +290,8 @@ def prove_folder(argv: list[str]) -> int:
     parser.add_argument("--strict", action="store_true", help="fail when a proof could not run")
     args = parser.parse_args(argv)
     folder = consumer.Folder(args.folder)
+    if not args.settings and (Path(args.folder) / "settings.yaml").is_file():
+        args.settings = str(Path(args.folder) / "settings.yaml")      # the folder's own: host names, the data folder
     starters = consumer.starter_lessons()
     folder.problems += consumer.taken_slugs(folder, starters)
     outcome = run_pipeline(starters + folder.lessons, load_settings(args.settings), None, preview=True,
@@ -288,7 +300,12 @@ def prove_folder(argv: list[str]) -> int:
         word = {True: "passed", False: "FAILED", None: "could not run"}[check["ok"]]
         if check["ok"] is not True:
             print(f"{word:>13}  {check['name']}: {check['detail']}")
-    samples = sum(len(l["samples"]) for l in folder.lessons) + len(folder.rule_samples)
+    # What the folder changes outside itself is never unseen: each is one line of the proof.
+    for line in folder.changes() + folder.stood_in + [f"our lesson {name} stands aside for your rule of the same number"
+                                                      for name in folder.aside]:
+        print(f"         NOTE  {line}")
+    samples = sum(len(l["samples"]) for l in folder.lessons) + sum(
+        1 for s in folder.rule_samples if not (s["expect"].get("any") or s["expect"].get("not_rule")))
     replays = sum(len(items) for items in folder.replays.values())
     print(f"{'PROVED' if outcome['state'] == 'installed' else 'NOT PROVED'}: {len(folder.lessons)} lessons, "
           f"{len(folder.rules)} rule files, {samples} samples, {replays} replays in {args.folder}"

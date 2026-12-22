@@ -178,14 +178,55 @@ tuning script as uid 10002.
 | Path | What it is |
 |---|---|
 | `lessons/*.yaml` | your lessons. Each is loaded into the tables by its slug, and a lesson whose file is removed leaves them |
-| `samples/*.json` | samples for a lesson or for one of your Wazuh rule files, and replays |
-| `rules/falco/*.yaml` | your own Falco rules, macros and lists |
-| `rules/wazuh/*.xml` | your own Wazuh rules, ids 102000 to 109999 |
+| `samples/*.json` | samples for a lesson or for one of your Wazuh rule files, and replays; or a set (below) |
+| `rules/falco/*.yaml` | your own Falco rules, macros and lists, and your changes to stock rules |
+| `rules/wazuh/*.xml` | your own Wazuh rules, any id Wazuh keeps for custom rules (100000 to 120000) |
 | `rules/crowdsec/scenarios/*.yaml` | your own CrowdSec scenarios |
+| `rules/crowdsec/whitelists/*.yaml` | your own whitelist parsers: requests CrowdSec must never ban |
+| `rules/crowdsec/acquis/*.yaml` | your own acquisition files: which logs CrowdSec reads |
+| `rules/crowdsec/profiles.yaml` | your own remediation profiles, in place of the rendered ones |
+| `settings.yaml` | what your servers and folders are called: `hosts`, `data_dir`, `product_dir` |
 | `rules/scan/*.yaml` | your own rules for the scanner |
 | `hooks.yaml` | what the ladder calls in your product on a trip and on a release |
 
-A file placed anywhere else is named and refused. Prove the folder with no database and no secret:
+A file placed anywhere else under `rules/` is named and refused.
+
+### A product that ran these detectors before
+
+Bring the files as they are. Nothing has to be renumbered or rewritten first.
+
+- **Your Wazuh rule numbers are kept.** A number is a rule's identity. A lesson of ours that carries
+  one of your numbers stands aside, because your rule of that number is that rule. A floor is the
+  exception: the response ladder trips on a floor's number, so the floor stays and your copy of it is
+  left out.
+- **Your Falco files may change stock rules:** an appended condition, an exception, an override. What
+  a rule file may never do is switch a rule off; that is a lesson, with its reason.
+- **Your CrowdSec whitelists, profiles and acquisition files** each have a place above.
+- **`settings.yaml`** says what the floors cannot guess. They are written for a data server called
+  `data` that keeps its data in `/mnt/aegis-data`, and for a product installed in `/opt/aegisforge`:
+
+      hosts: {data: db-1, web: web-1}
+      data_dir: /srv/data
+      product_dir: /opt/product
+
+Nothing changes unseen. The proof prints one `NOTE` line for every stock rule a file of yours changes,
+every rule of yours a floor stands in for, and every lesson of ours that stands aside.
+
+### A set of samples
+
+For your own Wazuh rule files, one object in `samples/`, each list named for what its lines must do:
+
+| List | Each entry | Replayed by |
+|---|---|---|
+| `fires`, `lines` | `line`, and the `rule` and `level` it must reach | Wazuh's own rule tester |
+| `silent` | `line`; no rule may take it | Wazuh's own rule tester |
+| `bursts` | `line`, `count`, and the `rule` and `level` the last one must reach; one short must not | Wazuh's own rule tester, before any other line |
+| `syscheck` | `agent`, `sid`, `file`, `changed_attributes`, `rule`, `level` | in Python, in the order Wazuh tries a parent's children |
+| `rootcheck` | `agent`, `full_log`, `rule`, `level` | in Python |
+
+`rule_file` names the file in `rules/wazuh/` the set is for; it may be left out.
+
+Prove the folder with no database and no secret:
 
 ```sh
 docker run --rm -v "$PWD/aegisforge:/config:ro" ghcr.io/dphipps4/aegisforge/tune:edge prove /config
