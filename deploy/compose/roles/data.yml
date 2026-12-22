@@ -1,0 +1,14 @@
+# The set of services that used to be deploy/compose/data.yml: the DATA server: Postgres, and this host's own watchers.
+# It is the one application's profiles host, db, pull, switched on. Read by deploy/compose/data.yml.
+# tests/test_role_wrappers.py fails if this list and those profiles ever differ.
+services:
+  falco:
+    profiles: !reset []
+  postgres:
+    profiles: !reset []
+  rules-init:
+    profiles: !reset []
+  rules-puller:
+    profiles: !reset []
+  wazuh-agent:
+    profiles: !reset []

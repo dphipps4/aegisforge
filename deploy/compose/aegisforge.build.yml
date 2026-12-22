@@ -13,6 +13,8 @@ services:
       dockerfile: deploy/tune.Dockerfile
   tune:
     build: *tune
+  rules-puller:
+    build: *tune
   falco:
     build:
       context: ../..

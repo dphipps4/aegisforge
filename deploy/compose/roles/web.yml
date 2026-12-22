@@ -1,0 +1,16 @@
+# The set of services that used to be deploy/compose/web.yml: the WEB server: this host's watchers, the web-log reader, the console.
+# It is the one application's profiles host, edge, pull, console, switched on. Read by deploy/compose/web.yml.
+# tests/test_role_wrappers.py fails if this list and those profiles ever differ.
+services:
+  console:
+    profiles: !reset []
+  crowdsec-agent:
+    profiles: !reset []
+  falco:
+    profiles: !reset []
+  rules-init:
+    profiles: !reset []
+  rules-puller:
+    profiles: !reset []
+  wazuh-agent:
+    profiles: !reset []

@@ -24,42 +24,14 @@ def read(role):
     return (COMPOSE / f"{role}.yml").read_text()
 
 
-@pytest.mark.parametrize("role", ROLES)
-def test_every_image_in_a_compose_file_is_pinned_by_tag_and_digest_or_is_ours(role):
-    for line in read(role).splitlines():
-        match = re.match(r"\s+image:\s*(\S+)", line)
-        if not match:
-            continue
-        image = match.group(1)
-        ours = image.startswith("${AEGIS_IMAGE_")          # replaced by a signed digest at release, built locally before
-        assert ours or re.fullmatch(r"[\w./-]+:[\w.-]+@sha256:[0-9a-f]{64}", image), f"{role}: {image} is not pinned by tag and digest"
-
-
 def test_every_from_line_in_a_dockerfile_is_pinned_by_digest():
     for dockerfile in list((REPO / "deploy").glob("*.Dockerfile")) + [REPO / "demo" / "Dockerfile"]:
         froms = [l for l in dockerfile.read_text().splitlines() if l.startswith("FROM ")]
         assert froms and all(re.search(r":[\w.-]+@sha256:[0-9a-f]{64}$", l) for l in froms), dockerfile.name
 
 
-def test_the_security_server_publishes_nothing_on_every_address():
-    text = read("security")
-    ports = re.findall(r'^\s+- "([^"]+:\d+:\d+)"', text, re.M)
-    assert ports, "expected published ports"
-    for port in ports:
-        assert not port.startswith("0.0.0.0"), port
-        assert port.startswith(("${SECURITY_PRIVATE_IP", "${SECURITY_ADMIN_IP", "127.0.0.1")), f"{port} is bound to something other than the private, administration or loopback address"
-    assert not re.search(r'^\s+- "\d+:\d+"', text, re.M)        # a bare "8200:8200" would be every address
-
-
-def test_postgres_is_bound_to_the_data_servers_private_address_only():
-    ports = re.findall(r'^\s+- "([^"]+:\d+:\d+)"', read("data"), re.M)
-    assert ports == ["${DATA_PRIVATE_IP:?set DATA_PRIVATE_IP}:5432:5432"]
-    assert "container_name: aegis-postgres" in read("data")       # the ladder execs into this name
-
-
-def test_only_nginx_publishes_on_every_address_and_only_80_and_443():
-    ports = re.findall(r'^\s+- "([^"]+:\d+:\d+)"', read("web"), re.M)
-    assert sorted(ports) == ["0.0.0.0:443:443", "0.0.0.0:80:80"]
+# What each server role publishes, which images it runs and which services it starts are checked on
+# what the role's file RENDERS to, in tests/test_role_wrappers.py: the three files are wrappers now.
 
 
 @pytest.mark.skipif(shutil.which("docker") is None, reason="docker is not installed")

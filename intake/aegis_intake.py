@@ -5,6 +5,9 @@ event, and tells people through the switched-on channels.
     POST /v1/wazuh      the alert JSON that Wazuh's integration sends (see wazuh_integration.py)
     POST /v1/falco      falcosidekick's webhook JSON
     POST /v1/crowdsec   CrowdSec's notification JSON: one alert, a list of alerts, or a list of decisions
+    POST /v1/rules/refused  a host's puller refused the rules offered (same read-only token); told to every channel
+    GET  /v1/rules/...  the signed manifest of rules the tuning script published, its signature and the
+                        files it lists, for the other hosts to pull (behind its own read-only token)
     POST /v1/ladder     a response-ladder event: trip, hold, release, auto_release, drill, rotate, failover,
                         release_timer_failed
     GET  /healthz       answers {"ok": true}; no token needed, tells nothing
@@ -52,6 +55,9 @@ class Config:
     state_dir: Path = Path("/var/lib/aegisforge/intake-state")
     spool_dir: Path = Path("/var/lib/aegisforge/intake-spool")
     cache_path: Path = Path("/var/lib/aegisforge/intake-channels.json")
+    # The rules the core host published for the other hosts, and the read-only token that fetches them.
+    rules_dir: Path = Path("/rules")
+    rules_token_file: Path = Path("/run/aegisforge/rules-token")
     bind: str = "127.0.0.1"
     port: int = 8480
     deadline: float = 20.0          # seconds to wait for all channels of one event
@@ -61,7 +67,8 @@ class Config:
     def from_env(cls) -> "Config":
         """Paths and the listen address only; no secret ever comes from the environment."""
         cfg = cls()
-        for name in ("token_file", "secret_dir", "dsn_file", "roles_file", "state_dir", "spool_dir", "cache_path"):
+        for name in ("token_file", "secret_dir", "dsn_file", "roles_file", "state_dir", "spool_dir", "cache_path",
+                     "rules_dir", "rules_token_file"):
             value = os.environ.get(f"AEGIS_INTAKE_{name.upper()}")
             if value:
                 setattr(cfg, name, Path(value))
@@ -207,10 +214,78 @@ def make_handler(intake: Intake):
             return bool(expected) and hmac.compare_digest(given.encode(), expected.encode())
 
         def do_GET(self):  # noqa: N802
-            self._reply(200, {"ok": True}) if self.path == "/healthz" else self._reply(404, {"error": "not found"})
+            path = self.path.split("?")[0]
+            if path == "/healthz":
+                return self._reply(200, {"ok": True})
+            if path.startswith("/v1/rules/"):
+                return self._rules(path[len("/v1/rules/"):])
+            self._reply(404, {"error": "not found"})
+
+        def _rules_token_ok(self) -> bool:
+            """Check the rules token, answering 503 or 401 itself when it is missing or wrong."""
+            try:
+                token_file = intake.config.rules_token_file
+                expected = "" if token_file.is_symlink() or not token_file.is_file() else token_file.read_text().strip()
+            except OSError:
+                expected = ""
+            if not expected:
+                self._reply(503, {"error": "no rules token is installed, so no rules are served"})
+                return False
+            header = self.headers.get("Authorization", "")
+            given = header[7:] if header.lower().startswith("bearer ") else ""
+            if not hmac.compare_digest(given.encode(), expected.encode()):
+                self._reply(401, {"error": "bad token"})
+                return False
+            return True
+
+        def _rules_refused(self) -> None:
+            """A host's puller says it refused the rules it was offered: a wrong signature or a changed
+            file. Half-applied tuning is itself a finding, so every channel hears it. It is told, not
+            stored: the alert table holds the three detectors' alerts, and this is none of theirs."""
+            if not self._rules_token_ok():
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                payload = json.loads(self.rfile.read(length)) if 0 < length <= 4096 else {}
+            except ValueError:
+                payload = {}
+            host = str(payload.get("host", ""))[:80] if isinstance(payload, dict) else ""
+            reason = str(payload.get("reason", ""))[:300] if isinstance(payload, dict) else ""
+            intake.say(f"rules refused on {host or 'a host'}: {reason}")
+            results = intake.dispatch(Message("alert", f"[aegisforge L12] Rules refused on {host or 'a host'}",
+                                              f"server: {host}\nThe rules offered were not installed and the rules in place stay.\n{reason}",
+                                              level=12, detector="aegisforge", rule_id="rules-refused", server=host))
+            self._reply(200, {"told": sorted(n for n, r in results.items() if r["status"] == "sent")})
+
+        def _rules(self, name: str) -> None:
+            """The rules the tuning script published for the other hosts: the signed manifest, its
+            signature, and the files that manifest lists and no other. Read-only, behind its own token:
+            a host that pulls rules cannot post an alert with it."""
+            if not self._rules_token_ok():
+                return
+            folder = intake.config.rules_dir
+            try:
+                manifest = (folder / "manifest.json").read_bytes()
+                if name == "manifest":
+                    data = manifest
+                elif name == "manifest.sig":
+                    data = (folder / "manifest.json.sig").read_bytes()
+                elif name.startswith("files/") and name[len("files/"):] in json.loads(manifest).get("files", {}):
+                    data = (folder / name[len("files/"):]).read_bytes()
+                else:
+                    return self._reply(404, {"error": "not found"})
+            except (OSError, ValueError):
+                return self._reply(404, {"error": "no rules have been published"})
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
 
         def do_POST(self):  # noqa: N802
             path = self.path.split("?")[0]
+            if path == "/v1/rules/refused":
+                return self._rules_refused()
             if path not in routes and path != "/v1/ladder":
                 return self._reply(404, {"error": "not found"})
             if not intake.token():

@@ -36,8 +36,10 @@ GRANT INSERT, UPDATE, DELETE ON aegis.falco_tuning, aegis.crowdsec_tuning, aegis
 GRANT UPDATE ON aegis.channel, aegis.ladder_setting TO aegis_console_rw;
 GRANT INSERT ON aegis.tuning_run, aegis.ladder_request, aegis.change_log TO aegis_console_rw;
 
--- The tuning script reads lessons and writes only its own run rows.
+-- The tuning script reads lessons and writes only its own run rows. The consumer's own lessons go in
+-- through one function that touches only rows whose origin is 'consumer' (db/schema.sql).
 GRANT UPDATE ON aegis.tuning_run TO aegis_tune_rw;
+GRANT EXECUTE ON FUNCTION aegis.sync_consumer_lessons(text, jsonb) TO aegis_tune_rw;
 
 -- Intake writes alerts and each channel's last test result.
 GRANT INSERT, UPDATE ON aegis.alert TO aegis_intake_rw;

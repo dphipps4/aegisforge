@@ -180,9 +180,10 @@ def parse_logtest(output: str) -> list[tuple[str | None, int | None]]:
     return verdicts
 
 
-def logtest_pairs(lessons: list[dict]) -> list[tuple[dict, dict]]:
-    """The Wazuh samples the real tester replays: syslog and JSON lines."""
-    return [(l, s) for l, s in samples_of(lessons, "wazuh") if s["expect"].get("via", "logtest") == "logtest"]
+def logtest_pairs(lessons: list[dict], extra: list[tuple[dict, dict]] | None = None) -> list[tuple[dict, dict]]:
+    """The Wazuh samples the real tester replays: syslog and JSON lines. `extra` are the samples of a
+    consumer's own rule files, which name the rule and level each line must reach."""
+    return [(l, s) for l, s in samples_of(lessons, "wazuh") if s["expect"].get("via", "logtest") == "logtest"] + list(extra or [])
 
 
 def judge_logtest(name: str, out: str, pairs: list[tuple[dict, dict]], lessons: list[dict], where: str) -> dict:
@@ -196,7 +197,7 @@ def judge_logtest(name: str, out: str, pairs: list[tuple[dict, dict]], lessons: 
     ids = render.wazuh_rule_ids(lessons)
     problems = []
     for (lesson, sample), (rule, level) in zip(pairs, verdicts):
-        why = judge_wazuh(lesson, sample, rule or "none", level if level is not None else 0, ids[lesson["slug"]])
+        why = judge_wazuh(lesson, sample, rule or "none", level if level is not None else 0, ids.get(lesson["slug"], 0))
         if why:
             problems.append(f"{lesson['slug']} ({sample['kind']}): {why}")
     if problems:
@@ -206,9 +207,9 @@ def judge_logtest(name: str, out: str, pairs: list[tuple[dict, dict]], lessons: 
 
 
 def prove_wazuh_logtest(files: dict[str, str], lessons: list[dict], settings: dict, runner: Runner,
-                        timeout: int = 900) -> dict:
+                        timeout: int = 900, extra: list[tuple[dict, dict]] | None = None) -> dict:
     name = "wazuh.logtest"
-    pairs = logtest_pairs(lessons)
+    pairs = logtest_pairs(lessons, extra)
     if not pairs:
         return result(name, True, "no syslog or JSON samples to replay")
     why = docker_available(runner)
@@ -232,14 +233,33 @@ def prove_wazuh_logtest(files: dict[str, str], lessons: list[dict], settings: di
 # ---------------------------------------------------------------------------------------------
 # Falco
 # ---------------------------------------------------------------------------------------------
+class FalcoLoader(yaml.SafeLoader):
+    """YAML as Falco reads it: a bare = is a word (an exception's comparison, `comps: [=]`), which the
+    stock safe loader refuses as YAML 1.1's value tag."""
+
+
+FalcoLoader.yaml_implicit_resolvers = {
+    first: [(tag, pattern) for tag, pattern in resolvers if tag != "tag:yaml.org,2002:value"]
+    for first, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()}
+
+
+def load_falco(text: str):
+    return yaml.load(text, Loader=FalcoLoader)  # noqa: S506 - a SafeLoader subclass
+
+
 def prove_falco_yaml(files: dict[str, str]) -> dict:
-    try:
-        data = yaml.safe_load(files["falco/aegis_overrides.yaml"]) or []
-    except yaml.YAMLError as error:
-        return result("falco.yaml-loads", False, str(error))
-    if not isinstance(data, list):
-        return result("falco.yaml-loads", False, "the overrides file is not a list")
-    return result("falco.yaml-loads", True, f"{len(data)} macros and rule overrides parse")
+    count = 0
+    for path, text in sorted(files.items()):
+        if not path.startswith("falco/"):
+            continue
+        try:
+            data = load_falco(text) or []
+        except yaml.YAMLError as error:
+            return result("falco.yaml-loads", False, f"{path}: {error}")
+        if not isinstance(data, list):
+            return result("falco.yaml-loads", False, f"{path} is not a list")
+        count += len(data)
+    return result("falco.yaml-loads", True, f"{count} macros and rule overrides parse")
 
 
 def prove_falco_samples(lessons: list[dict]) -> dict:
@@ -388,8 +408,9 @@ class Detectors:
                 return got
             self.sleep(1)
 
-    def prove(self, files: dict[str, str], lessons: list[dict], settings: dict) -> list[dict]:
-        pairs = logtest_pairs(lessons)
+    def prove(self, files: dict[str, str], lessons: list[dict], settings: dict,
+              extra: list[tuple[dict, dict]] | None = None) -> list[dict]:
+        pairs = logtest_pairs(lessons, extra)
         samples = "".join(role_to_host(s["line"], settings) + "\n" for _, s in pairs)
         got = self.answers(self.write_candidate(files, samples))
         checks = []
@@ -413,7 +434,8 @@ class Detectors:
 
 
 def prove(files: dict[str, str], lessons: list[dict], settings: dict | None = None, *,
-          runner: Runner = subprocess_runner, docker: bool = True, detectors: Detectors | None = None) -> list[dict]:
+          runner: Runner = subprocess_runner, docker: bool = True, detectors: Detectors | None = None,
+          extra: list[tuple[dict, dict]] | None = None) -> list[dict]:
     cfg = render.merged_settings(settings)
     checks = [
         prove_wazuh_wellformed(files),
@@ -424,10 +446,10 @@ def prove(files: dict[str, str], lessons: list[dict], settings: dict | None = No
         prove_crowdsec_samples(lessons),
     ]
     if detectors is not None:
-        checks += detectors.prove(files, lessons, cfg)
+        checks += detectors.prove(files, lessons, cfg, extra)
     elif docker:
         checks.append(prove_falco_load(files, runner))
-        checks.append(prove_wazuh_logtest(files, lessons, cfg, runner))
+        checks.append(prove_wazuh_logtest(files, lessons, cfg, runner, extra=extra))
     else:
         checks.append(result("falco.load", None, "could not run: Docker proofs were switched off"))
         checks.append(result("wazuh.logtest", None, "could not run: Docker proofs were switched off"))

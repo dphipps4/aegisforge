@@ -1,0 +1,24 @@
+# The set of services that used to be deploy/compose/security.yml: the SECURITY server: every detector's center, Vault, phone push, the index.
+# It is the one application's profiles host, core, ntfy, vault, index, switched on. Read by deploy/compose/security.yml.
+# tests/test_role_wrappers.py fails if this list and those profiles ever differ.
+services:
+  crowdsec:
+    profiles: !reset []
+  falco:
+    profiles: !reset []
+  intake:
+    profiles: !reset []
+  ntfy:
+    profiles: !reset []
+  rules-init:
+    profiles: !reset []
+  vault:
+    profiles: !reset []
+  wazuh-agent:
+    profiles: !reset []
+  wazuh-dashboard:
+    profiles: !reset []
+  wazuh-indexer:
+    profiles: !reset []
+  wazuh-manager:
+    profiles: !reset []
