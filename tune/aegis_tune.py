@@ -119,6 +119,7 @@ def run_pipeline(lessons: list[dict], settings: dict | None, installer: install.
     """Everything but the database. `folder` is the consumer's own folder, when there is one: its rule
     files go in beside the rendered ones, and the floors hold for them too. Returns {"state", "files", "rendered", "checks", "error", "installed"}."""
     cfg = render.merged_settings(settings)
+    lessons = render.localized(lessons, cfg)        # the two default folders, as this product names them
     out: dict[str, Any] = {"state": "failed", "files": {}, "rendered": {}, "checks": [], "error": "", "installed": None}
     # The numbers the folder's own Wazuh rules use are theirs: a lesson of ours on one of them, unless
     # it is a floor, stands aside, because their rule of that number is that rule (render.TAKEN_IDS).
