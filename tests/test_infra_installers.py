@@ -378,7 +378,7 @@ def test_a_bad_owner_in_the_settings_makes_the_puller_do_nothing(server, puller)
 
 
 def test_the_release_workflow_signs_by_digest_and_asks_for_the_identity_the_puller_checks():
-    workflow = (REPO / "deploy" / "release.workflow.example.yml").read_text()
+    workflow = (REPO / ".github" / "workflows" / "release.yml").read_text()
     assert "id-token: write" in workflow and 'cosign sign --yes "$ref@$digest"' in workflow
     assert "cosign sign-blob" in workflow and "aegisforge-release.json.sigstore.json" in workflow
     puller = (INSTALL / "puller.sh").read_text()
