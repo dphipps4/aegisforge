@@ -127,7 +127,7 @@ jobs:
           set -euo pipefail
           # The same identity deploy/install/puller.sh asks for. If this fails, every puller would
           # refuse this release, so it stops here, before the release is created.
-          identity="^https://github\\.com/${GITHUB_REPOSITORY//./\\.}/\\.github/workflows/release\\.yml@refs/(heads/main|tags/v[0-9].*)\$"
+          identity="^https://github\\.com/${GITHUB_REPOSITORY//./\\.}/\\.github/workflows/release\\.yml@refs/(heads/master|tags/v[0-9].*)\$"
           cosign verify --certificate-oidc-issuer https://token.actions.githubusercontent.com \
             --certificate-identity-regexp "$identity" "$(jq -r .images.intake aegisforge-release.json)" > /dev/null
           cosign verify --certificate-oidc-issuer https://token.actions.githubusercontent.com \

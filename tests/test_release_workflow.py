@@ -86,8 +86,8 @@ def test_a_release_the_pullers_would_refuse_stops_before_it_is_announced():
     assert 'RELEASE_WORKFLOW=".github/workflows/release.yml"' in puller and 'ISSUER="https://token.actions.githubusercontent.com"' in puller
     check = next(step["run"] for step in STEPS if step.get("name") == "Check one signature the way a puller will")
     assert "--certificate-oidc-issuer https://token.actions.githubusercontent.com" in check
-    assert "/\\\\.github/workflows/release\\\\.yml@refs/(heads/main|tags/v[0-9].*)" in check
-    assert "refs/(heads/main|tags/v[0-9].*)" in puller
+    assert "/\\\\.github/workflows/release\\\\.yml@refs/(heads/master|tags/v[0-9].*)" in check
+    assert "refs/(heads/master|tags/v[0-9].*)" in puller
 
 
 def test_a_release_candidate_is_marked_a_pre_release():

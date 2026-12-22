@@ -69,7 +69,7 @@ esac
 # The identity a good signature must carry: this repository's release workflow, on its default
 # branch or a version tag. Dots in the names are escaped, because this is a regular expression.
 escape() { printf '%s' "$1" | sed 's/[.]/\\./g'; }
-IDENTITY_REGEXP="^https://github\\.com/$(escape "$REPO_OWNER")/$(escape "$REPO_NAME")/$(escape "$RELEASE_WORKFLOW")@refs/(heads/main|tags/v[0-9].*)\$"
+IDENTITY_REGEXP="^https://github\\.com/$(escape "$REPO_OWNER")/$(escape "$REPO_NAME")/$(escape "$RELEASE_WORKFLOW")@refs/(heads/master|tags/v[0-9].*)\$"
 
 mkdir -p "$STATE"
 exec 9>"$STATE/lock"
