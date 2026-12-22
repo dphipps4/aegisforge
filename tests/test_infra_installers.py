@@ -297,7 +297,7 @@ def test_verification_is_bound_to_this_repositorys_release_workflow(server, pull
     puller.good.write_text(REF_NEW + "\n")
     puller.run()
     verify = next(c for c in calls(server) if c.startswith("cosign verify ") and REF_NEW in c)
-    assert r"--certificate-identity-regexp ^https://github\.com/octo/aegis-test/\.github/workflows/release\.yml@refs/(heads/main|tags/v[0-9].*)$" in verify
+    assert r"--certificate-identity-regexp ^https://github\.com/octo/aegis-test/\.github/workflows/release\.yml@refs/(heads/master|tags/v[0-9].*)$" in verify
     blob = next(c for c in calls(server) if c.startswith("cosign verify-blob"))
     assert "octo/aegis-test" in blob
 
