@@ -2,7 +2,7 @@
 # aegis: the AegisForge command. A small dispatcher; each command is a script under deploy/cli/.
 #
 # Works today, with no server:   help  setup  check  render
-# Works where Docker runs it:    report  trace  drill attack  index
+# Works where Docker runs it:    report  trace  drill attack  index  scan
 # Arrives with the servers:      everything else listed by `aegis help`. Each prints one honest line
 #                                saying what it will do, and exits 3.
 #
@@ -36,6 +36,7 @@ Where Docker runs the AegisForge containers:
   trace [MARKER]                one harmless canary file, followed from the detector to a person
   drill attack                  three harmless probes; every detector must answer
   index up|down                 the search index and its dashboard, up only while someone looks
+  scan PATH [--json]            have the sealed scanner read a script, or every script in a folder
 
 Arrive with the servers (each prints what it will do and exits 3):
   up                            create the servers and start everything
@@ -80,6 +81,7 @@ case "$command" in
   ladder)
     case "${1:-}" in release|hold|rotate|failover|window|status) planned ladder.sh "$@" ;; *) unknown ladder "$@" ;; esac ;;
   report|trace|index) exec python3 "$root/ops/aegis_ops.py" "$command" "$@" ;;
+  scan) exec python3 "$root/ops/aegis_scan.py" "$@" ;;
   drill)
     case "${1:-}" in
       attack) exec python3 "$root/ops/aegis_ops.py" drill attack ;;

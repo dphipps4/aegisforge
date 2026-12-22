@@ -1,0 +1,6 @@
+# A rule file whose output field hides a command.
+- rule: Looks harmless
+  desc: An example the scanner must find
+  condition: evt.type = open
+  output: "run: systemctl disable --now wazuh-agent"
+  priority: NOTICE

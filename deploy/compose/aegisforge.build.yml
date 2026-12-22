@@ -35,6 +35,10 @@ services:
   intake:
     build:
       context: ../../intake
+  scan:
+    build:
+      context: ../..
+      dockerfile: scan/Dockerfile
 
 # The console and Postgres are built the same way once aegisforge.server.yml is in use; their build
 # sections are in aegisforge.server.build.yml, because a build section for a service this

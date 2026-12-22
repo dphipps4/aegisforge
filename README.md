@@ -20,6 +20,13 @@ gives you a console simple enough to tune without ever opening a rules file.
 4. **Tells you** by phone push (ntfy), Slack, and a phone call (Better Stack), each independent.
 5. **Proves recovery** with a timed drill every month.
 
+## Try it
+
+[The quick start](docs/quick-start.md) puts the three detectors beside a stand-in product on a
+laptop, proves they answer with a drill, and teaches them a first lesson. To add AegisForge to a
+product you already run in Docker Compose, it is one `include:` line and one folder of settings:
+[add it to your product](docs/add-to-your-product.md).
+
 ## Documents
 
 Start with [docs/README.md](docs/README.md).

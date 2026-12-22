@@ -105,7 +105,7 @@ def test_a_rule_file_may_change_a_rule_it_defines_itself(folder):
      "which is not in rules/wazuh/"),
     (lambda f: (f / "rules/wazuh/notes.txt").write_text("x"), "a rule file here ends in .xml"),
     (lambda f: ((f / "rules/crowdsec/parsers").mkdir(), (f / "rules/crowdsec/parsers/p.yaml").write_text("name: p\n")),
-     "rules/crowdsec/parsers/p.yaml: is not in rules/falco, rules/wazuh or rules/crowdsec/scenarios"),
+     "rules/crowdsec/parsers/p.yaml: is not in rules/falco, rules/wazuh, rules/crowdsec/scenarios or rules/scan"),
     (lambda f: (f / "hooks.yaml").write_text("trip:\n  - {name: a, url: 'https://x.example/y', secret: hunter2}\n"), "nothing else"),
     (lambda f: (f / "hooks.yaml").write_text("trip:\n  - {name: a, url: 'https://x.example/y'}\n"), "needs secret_file"),
     (lambda f: (f / "hooks.yaml").write_text("lockdown: []\n"), "holds only the lists trip and release"),
