@@ -44,11 +44,12 @@ A version with a hyphen is a release candidate and is marked as a pre-release.
        include:
          - path: oci://ghcr.io/dphipps4/aegisforge/compose:1.0.0-rc.1
 
-4. Change `examples/quick-start/compose.yaml` and the two pages that name a version to the new one.
+4. Change `examples/quick-start/compose.yaml`, the two pages that name a version and the website
+   (`site/index.html`, in its install section) to the new one.
 
 ## What has not been proved
 
-The workflow has run for release candidates only: `v1.0.0-rc.2` to `v1.0.0-rc.4` each built,
+The workflow has run for release candidates only: `v1.0.0-rc.2` to `v1.0.0-rc.5` each built,
 signed and published every image and the compose application, and the packages can be pulled
 without signing in. No final version has been tagged. Everything in the workflow that can be
 checked without a registry is also checked by `tests/test_release_workflow.py`: every image the
@@ -57,8 +58,7 @@ the compose application publishes in a dry run.
 
 The tag `edge` is what the compose files fall back to when `AEGIS_VERSION` is not set, and what
 the one-line `docker run` commands on the pages name. Every release moves it to the images it has
-just built, so `edge` is always the newest release, candidate or final. The first release to do
-so is the one after `v1.0.0-rc.4`: until that run is green, `edge` exists only where a checkout
-has built it. Check it afterwards without signing in:
+just built, so `edge` is always the newest release, candidate or final. `v1.0.0-rc.5` was the
+first release to do so. Check it after each release without signing in:
 
     docker pull ghcr.io/dphipps4/aegisforge/tune:edge

@@ -6,7 +6,7 @@
 <title>AegisForge: attacks contained in seconds, recovery proven every month</title>
 <meta name="description" content="Open-source intrusion detection, automatic response and disaster recovery for companies that run servers and have no security team.">
 <link rel="icon" type="image/svg+xml" href="/logo.svg">
-<link rel="stylesheet" href="/site.css?v=20261210">
+<link rel="stylesheet" href="/site.css?v=20261222">
 </head>
 <body>
 
@@ -36,7 +36,7 @@
       <a class="btn" href="#install">Install it</a>
       <a class="btn ghost" href="#demo">Watch it work</a>
     </p>
-    <p class="fine">Free and open. Runs on your own servers. Version 1 is for Hetzner.</p>
+    <p class="fine">Free and open source. In development: the detectors, the tuning and the alerts run today, and release candidates are published.</p>
   </div>
 </section>
 
@@ -132,7 +132,7 @@
     <div class="stage" data-scene="recover" hidden>
       <div class="side">
         <h3>Recovery is a number, not a hope.</h3>
-        <p>Every month AegisForge destroys a copy of your data server and rebuilds it somewhere else, with a stopwatch running. No second server sits idle on your bill. If the drill is slow or the data does not match, that is the alarm.</p>
+        <p>Every month AegisForge destroys a copy of your data server and rebuilds it somewhere else, with a stopwatch running. No second server sits idle on your bill. If the drill is slow or the data does not match, that is the alarm. The drill is planned for version 1 and is not built yet.</p>
       </div>
       <div class="pane">
         <p class="sub" data-step>Monthly drill, running now</p>
@@ -149,7 +149,7 @@
     <div class="stage" data-scene="setup" hidden>
       <div class="side">
         <h3>One laptop. Five commands.</h3>
-        <p>Try all three detectors today, in Docker, beside a stand-in product. Adding them to your own product is one <code>include:</code> line. The three-server installation, with Google sign-in, is being built.</p>
+        <p>Try all three detectors today, in Docker, beside a stand-in product. Adding them to your own product is one <code>include:</code> line that names a published version. The three-server installation, with Google sign-in, is being built.</p>
       </div>
       <div class="pane term">
         <pre data-step><b>$</b> git clone https://github.com/dphipps4/aegisforge &amp;&amp; cd aegisforge/examples/quick-start</pre>
@@ -227,9 +227,10 @@
   <div class="ladder">
     <article><em>1</em><h4>Block</h4><p>Attack paths and remote shells are cut off. Your site and your database keep running.</p><span class="pill ok">automatic</span></article>
     <article><em>2</em><h4>Read-only</h4><p>Your data cannot be changed or deleted. Customers are still served; saving waits.</p><span class="pill ok">automatic</span></article>
-    <article><em>3</em><h4>Rotate</h4><p>Every credential is replaced at once. Whoever got in, or kept an old password, is out.</p><span class="pill blue">asks first</span></article>
-    <article><em>4</em><h4>Fail over</h4><p>The system is rebuilt in a second location from code and from data already staged there.</p><span class="pill blue">asks first</span></article>
+    <article><em>3</em><h4>Rotate</h4><p>Every credential is replaced at once. Whoever got in, or kept an old password, is out.</p><span class="pill blue">asks first</span><span class="pill grey">planned</span></article>
+    <article><em>4</em><h4>Fail over</h4><p>The system is rebuilt in a second location from code and from data already staged there.</p><span class="pill blue">asks first</span><span class="pill grey">planned</span></article>
   </div>
+  <p class="fine center">Block and Read-only are built and tested, with hold, release and a maintenance window. Rotate and Fail over are planned.</p>
   <ul class="promises">
     <li><b>Contain, never destroy.</b> It blocks, locks and saves the evidence. It never deletes and never touches a backup.</li>
     <li><b>Bounded.</b> A response holds for at most 30 minutes by itself. Longer takes a person.</li>
@@ -241,12 +242,12 @@
 <section class="band" id="alerts">
   <p class="eyebrow">Alerts</p>
   <h2>It finds you in Slack, on your phone, or both.</h2>
-  <p class="lede narrow">Each channel works by itself. If one is down, the others still deliver.</p>
+  <p class="lede narrow">Each channel works by itself. If one is down, the others still deliver. Email is a fourth path, off until you configure it.</p>
   <div class="reach">
     <article class="lead">
       <h4>Slack</h4>
       <p>Every alert that matters lands in the channel your team already reads, with what happened and what was done about it. On Fridays, a short summary of the week.</p>
-      <p class="how">Through Better Stack's Slack connection, or straight from AegisForge with a webhook. No Better Stack account is needed for Slack.</p>
+      <p class="how">Through Better Stack's Slack connection, or straight from AegisForge with a webhook: one secret file, and one switch in the console. No Better Stack account is needed for Slack.</p>
     </article>
     <article>
       <h4>A phone call</h4>
@@ -274,7 +275,7 @@
   <div class="trio">
     <div><h5>Never by address</h5><p>No lesson trusts a network address. Each names a program, a file and a command, so an attacker cannot hide behind your build system.</p></div>
     <div><h5>Always with a neighbor</h5><p>Every quiet lesson carries a real example of your work and the attack that looks most like it. Both are replayed before anything is installed.</p></div>
-    <div><h5>Rows, not files</h5><p>Lessons live in tables in your own database. One script turns them into the three engines' files. You never open one.</p></div>
+    <div><h5>Rows, not rule files</h5><p>Lessons live in tables in your own database, and your product's own can sit in a folder of your repository. One script turns them into the three engines' files. You never open one.</p></div>
   </div>
 </section>
 
@@ -282,11 +283,63 @@
 <section class="band" id="install">
   <p class="eyebrow">Get started</p>
   <h2>Run it beside your own product.</h2>
+  <p class="lede narrow">You need Docker with Compose 2.20 or newer, on Linux or Docker Desktop, and about 1 GB of free memory. Nothing is copied into your repository, and you never fork AegisForge.</p>
   <ol class="steps">
-    <li><em>1</em><div><h4>Try it on a laptop</h4><p>Five commands start the three detectors beside a stand-in product, and a drill proves each one answers.</p><a class="link" href="https://github.com/dphipps4/aegisforge/blob/master/docs/quick-start.md">Quick start →</a></div></li>
-    <li><em>2</em><div><h4>Add it to your product</h4><p>One compose file beside your own, one folder of lessons, a few secret files. Your product's own files do not change.</p><a class="link" href="https://github.com/dphipps4/aegisforge/blob/master/docs/add-to-your-product.md">The guide →</a></div></li>
-    <li><em>3</em><div><h4>See what is built</h4><p>The detectors, the tuning and the alert channels work today. The three-server installation and Google sign-in are being built.</p><a class="link" href="https://github.com/dphipps4/aegisforge/blob/master/docs/README.md#where-version-1-stands">Where version 1 stands →</a></div></li>
+    <li><em>1</em><div><h4>Try it on a laptop</h4><p>Three detectors beside a stand-in product, a drill that proves each one answers, and a report of what they saw.</p>
+<pre><b>$</b> git clone https://github.com/dphipps4/aegisforge.git
+<b>$</b> cd aegisforge/examples/quick-start
+<b>$</b> docker compose run --rm setup    <i># secret files and tables, once</i>
+<b>$</b> docker compose --profile host --profile edge --profile core up -d --build
+<b>$</b> docker compose --profile tune run --rm tune    <i># proves the lessons, then installs them</i>
+<b>$</b> ../../aegis drill attack    <i># three harmless probes; every detector must answer</i>
+<b>$</b> ../../aegis report --days 1    <i># what was seen, in plain sentences</i></pre>
+      <a class="link" href="https://github.com/dphipps4/aegisforge/blob/master/docs/quick-start.md">Quick start →</a></div></li>
+    <li><em>2</em><div><h4>Add it to your product</h4><p>One compose file beside your own includes a published version. No checkout is needed, and your product's own compose file does not change.</p>
+<pre><i># infra/aegisforge/compose.yaml</i>
+include:
+  - path: oci://ghcr.io/dphipps4/aegisforge/compose:1.0.0-rc.5
+    env_file: aegisforge.env</pre>
+      <p>Beside it go a settings file, <code>aegisforge.env</code>, and a folder of secret files. In your Postgres, version 14 or newer, AegisForge takes one database of its own, named <code>aegis</code>, and touches nothing of yours. Then start the profiles you want.</p>
+<pre><b>$</b> docker compose --profile tune run --rm tune schema    <i># prints the SQL for the aegis tables</i>
+<b>$</b> docker compose --profile host --profile edge --profile core up -d
+<b>$</b> docker compose --profile tune run --rm tune    <i># the first tuning run</i></pre>
+      <p>1.0.0-rc.5 is the newest release candidate. Every image is signed, and <a class="link" href="https://github.com/dphipps4/aegisforge/releases">the releases page</a> lists each version.</p>
+      <a class="link" href="https://github.com/dphipps4/aegisforge/blob/master/docs/add-to-your-product.md">The guide, step by step →</a></div></li>
+    <li><em>3</em><div><h4>Teach it what is normal for you</h4><p>Your lessons live in a folder of your own repository: what is normal for your product, each with its reason, a line of yours that must stay quiet and the look-alike that must still alarm. If you ran Wazuh, Falco or CrowdSec before, bring your rule files as they are. Prove the folder in your pipeline; it needs no database and no secret.</p>
+<pre><b>$</b> docker run --rm -v "$PWD/aegisforge:/config:ro" ghcr.io/dphipps4/aegisforge/tune:edge prove /config</pre>
+      <a class="link" href="https://github.com/dphipps4/aegisforge/blob/master/docs/tuning.md">Tuning →</a></div></li>
+    <li><em>4</em><div><h4>Choose who is told</h4><p>Each channel is one small secret file and one switch. For Slack, the file <code>channels/slack</code> holds one line, and the console's Channels screen turns it on.</p>
+<pre>webhook=https://hooks.slack.com/services/...</pre>
+      <a class="link" href="https://github.com/dphipps4/aegisforge/blob/master/docs/channels.md">Alerts and channels →</a></div></li>
+    <li><em>5</em><div><h4>Enforce bans, and add hosts</h4><p>A ban is decided by the <code>core</code> profile and enforced by the <code>ban</code> profile. It is never on by default, because it changes the host's firewall: start it on each Linux host that should refuse a banned address. On several hosts the same compose file runs everywhere with different profiles, and every other host pulls the core host's rules, signed, and checks them.</p>
+<pre><b>$</b> docker compose --profile ban up -d</pre>
+      <a class="link" href="https://github.com/dphipps4/aegisforge/blob/master/docs/configuration.md">Every setting, secret file and profile →</a></div></li>
   </ol>
+  <div class="built">
+    <div>
+      <h4>Works today</h4>
+      <ul>
+        <li>The three detectors as one compose application, on one host or several</li>
+        <li>Lessons: the starter set, your own folder, and the script that renders, proves and installs them</li>
+        <li>Signed rules that every other host pulls and checks</li>
+        <li>Bans enforced at the host's firewall</li>
+        <li>Alert intake and the four channels</li>
+        <li>The ladder's first two rungs, Block and Read-only</li>
+        <li>The console, the scanner, and the watches on Vault and on drift</li>
+      </ul>
+    </div>
+    <div class="later">
+      <h4>Planned</h4>
+      <ul>
+        <li><code>./aegis up</code>: creating the servers and starting everything with one command</li>
+        <li>Configuring a new Vault, and connecting Google sign-in to it</li>
+        <li>The ladder's last two rungs, Rotate and Fail over</li>
+        <li>The drills of the ladder's rungs, and the timed recovery drill</li>
+      </ul>
+      <p>A planned command prints one line saying what it will do, and changes nothing.</p>
+    </div>
+  </div>
+  <p class="center"><a class="link" href="https://github.com/dphipps4/aegisforge/blob/master/docs/README.md#where-version-1-stands">Where version 1 stands →</a></p>
 </section>
 
 <!-- ─────────────────────────────── roadmap ─────────────────────────────── -->
@@ -308,11 +361,13 @@
   <h2>What people ask.</h2>
   <div class="faq">
     <details open><summary>Is it really free?</summary><p>Yes. The code is open and you run it on your own servers. Your costs are the servers themselves. A hosted and supported offering is planned for companies that would rather not run it.</p></details>
+    <details><summary>Is it ready for production?</summary><p>Not yet. It is in development. The detectors, the tuning, the alerts and the ladder's first two rungs run today, on a laptop or beside a product you already run, and release candidates are published. The three-server installation, the last two rungs and the recovery drill are not finished.</p></details>
     <details><summary>Do I need a security team?</summary><p>No. That is who it is for. If you can deploy your own product, you can run this, and the console is written for someone who has never opened a rules file.</p></details>
     <details><summary>Will it take my site down by mistake?</summary><p>The automatic rungs never do. Block cuts attack paths while your site and database keep running, and Read-only keeps serving customers while saving waits. Both release themselves within 30 minutes. The rungs that restart or move things ask a person first.</p></details>
     <details><summary>What if it is wrong about an alert?</summary><p>Press "This is normal" and give the reason. It is proved against the attack that looks most like it before anything changes, so quieting your own work cannot quiet an attacker.</p></details>
     <details><summary>Which engines does it use? Did you write them?</summary><p>Wazuh, Falco and CrowdSec. We wrote none of them. They are mature and widely used; what was missing was the wiring, the tuning and a response. That part is AegisForge.</p></details>
-    <details><summary>Can I add it to a product I already run?</summary><p>Yes. You add one compose file beside your own, and your Postgres gains one database and a few roles. Your product's own files do not change. There is a guide for exactly this.</p></details>
+    <details><summary>Can I add it to a product I already run?</summary><p>Yes. You add one compose file beside your own, which includes a published version, and your Postgres gains one database and a few roles. Your product's own files do not change. There is a guide for exactly this.</p></details>
+    <details><summary>I already run Wazuh, Falco or CrowdSec. Do I start over?</summary><p>No. Bring your files as they are: your Wazuh rule numbers are kept, your Falco files may change stock rules, and your CrowdSec whitelists, profiles and acquisition files each have a place. The proof prints a note for every stock rule a file of yours changes.</p></details>
     <details><summary>How do I report a bug or a flaw?</summary><p>Bugs go in GitHub Issues. Security flaws go through GitHub's private reporting, never a public issue.</p></details>
   </div>
 </section>
@@ -348,7 +403,7 @@
   <a href="https://github.com/dphipps4/aegisforge/blob/master/SECURITY.md">Report a flaw</a>
 </footer>
 
-<script src="/scene.js?v=20261210"></script>
-<script src="/site.js?v=20261210"></script>
+<script src="/scene.js?v=20261222"></script>
+<script src="/site.js?v=20261222"></script>
 </body>
 </html>
