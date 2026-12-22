@@ -224,11 +224,11 @@ services:
       SSL_KEY: /etc/aegisforge/tls/wazuh/wazuh.manager-key.pem
       API_USERNAME: wazuh-wui
     ports:
-      - { host_ip: "${AEGIS_BIND:-127.0.0.1}", published: "1514", target: 1514 }   # agent events
-      - { host_ip: "${AEGIS_BIND:-127.0.0.1}", published: "1515", target: 1515 }   # agent enrollment (password-gated)
+      - { host_ip: "${AEGIS_BIND:-127.0.0.1}", published: "${AEGIS_PORT_WAZUH_EVENTS:-1514}", target: 1514 }   # agent events
+      - { host_ip: "${AEGIS_BIND:-127.0.0.1}", published: "${AEGIS_PORT_WAZUH_ENROLL:-1515}", target: 1515 }   # agent enrollment (password-gated)
       # The manager's API can rewrite agent configuration, which is to say blind the thing watching
       # it. It is published for people only, never on the address other hosts use.
-      - { host_ip: "${AEGIS_BIND_ADMIN:-127.0.0.1}", published: "55000", target: 55000 }
+      - { host_ip: "${AEGIS_BIND_ADMIN:-127.0.0.1}", published: "${AEGIS_PORT_WAZUH_API:-55000}", target: 55000 }
     volumes:
       - *secrets-mount
       - ${AEGIS_TLS:-aegis-tls}:/etc/aegisforge/tls:ro
@@ -268,7 +268,7 @@ services:
       AEGIS_CROWDSEC_AGENTS: ${AEGIS_CROWDSEC_AGENTS:-edge-agent}
     ports:
       # The local API, for the agents and the bouncers on every host.
-      - { host_ip: "${AEGIS_BIND:-127.0.0.1}", published: "8080", target: 8080 }
+      - { host_ip: "${AEGIS_BIND:-127.0.0.1}", published: "${AEGIS_PORT_CROWDSEC:-8080}", target: 8080 }
     configs:
       - source: crowdsec-acquis-core
         target: /etc/crowdsec/acquis.yaml
@@ -357,7 +357,7 @@ services:
       - default
       - aegis-db
     ports:
-      - { host_ip: "${AEGIS_BIND:-127.0.0.1}", published: "8480", target: 8480 }
+      - { host_ip: "${AEGIS_BIND:-127.0.0.1}", published: "${AEGIS_PORT_INTAKE:-8480}", target: 8480 }
     volumes:
       # The token, the database login and each channel's secret, read-only.
       - *secrets-mount
@@ -497,7 +497,7 @@ services:
       NTFY_BEHIND_PROXY: "false"
       NTFY_LISTEN_HTTP: ":8090"
     ports:
-      - { host_ip: "${AEGIS_BIND:-127.0.0.1}", published: "8090", target: 8090 }
+      - { host_ip: "${AEGIS_BIND:-127.0.0.1}", published: "${AEGIS_PORT_NTFY:-8090}", target: 8090 }
     volumes:
       - aegis-ntfy:/var/lib/ntfy
     healthcheck:
