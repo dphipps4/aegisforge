@@ -36,7 +36,8 @@ def test_an_unknown_command_exits_2_with_usage_on_standard_error(args):
 PLANNED = [
     ["up"], ["agent", "install", "web"], ["servers", "add", "web", "10.0.1.10"], ["operators", "add", "you@example.com"],
     ["ladder", "release"], ["ladder", "hold"], ["ladder", "rotate"], ["ladder", "failover"], ["ladder", "window", "20"], ["ladder", "status"],
-    ["drill", "block"], ["drill", "read-only"], ["drill", "rotate"], ["drill", "recovery"],
+    ["drill", "block"], ["drill", "read-only"], ["drill", "rotate"], ["drill", "recovery"], ["drill", "quiet-builds"],
+    ["vault", "unseal"],
     ["vault", "adopt-role", "myapp"], ["product", "set-login", "myapp"], ["product", "set-service", "myapp.service"],
     ["run-with-db-creds", "--", "true"], ["setup", "sign-in"],
 ]
@@ -53,6 +54,7 @@ def test_each_planned_command_prints_one_honest_line_and_exits_3(args):
 def test_every_planned_command_is_listed_in_help():
     text = aegis("help").stdout
     for words in (["up"], ["agent install"], ["servers add"], ["operators add"], ["ladder"], ["drill"], ["vault adopt-role"],
+                  ["vault unseal"], ["quiet-builds"],
                   ["product set-login"], ["product set-service"], ["run-with-db-creds"], ["setup sign-in"]):
         assert words[0] in text
 

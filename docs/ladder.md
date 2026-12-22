@@ -9,6 +9,11 @@ When something is truly wrong, AegisForge responds in steps, and climbs only as 
 | 3 Rotate | Replaces every credential at once. | Asks you first |
 | 4 Fail over | Rebuilds the data server in a second location and moves the product to it. | Asks you first |
 
+> **Where version 1 stands.** Rungs 1 and 2, hold, release and the maintenance window are built
+> and tested: they are one script, `ladder/aegis-ladder`, which runs on the data server. Rungs 3
+> and 4, and the `./aegis ladder` and `./aegis drill` commands, are planned: each command prints
+> one line saying what it will do and exits with code 3.
+
 Three promises hold on every rung:
 
 - **Evidence first.** Before anything is changed, the state of the server is saved and copied offsite.
@@ -46,9 +51,10 @@ Your product keeps working. Remote shells, the other databases' ports, and every
 another server into this one are shut. If an attacker is on the web server, the only thing they
 can still reach here is the product's own database login, and rung 2 deals with that.
 
-**It does not depend on the security server.** The script, its settings and its timer are all
-local to the data server. If the network is the thing under attack, the rung still runs and still
-releases.
+**Once tripped, it does not depend on the security server.** The Wazuh manager judges the two
+triggers and has the agent on the data server run the ladder. From there the script, its settings
+and its timer are all local to the data server. If the network is the thing under attack, the rung
+still runs and still releases.
 
 ## Rung 2: Read-only
 
@@ -75,7 +81,7 @@ It cannot be undone and does not need to be. It asks first because it restarts y
 3. Fresh credentials are issued for it.
 4. The web server is pointed at it.
 
-Failing back is the same command in the other direction. See [recovery](recovery.md) for the timed
+Failing back is the same steps in the other direction. See [recovery](recovery.md) for the timed
 drill that proves this monthly.
 
 ## Your four choices during an incident
@@ -125,6 +131,7 @@ Each rung's row in `aegis.ladder_setting`, changed from the Ladder screen:
     ./aegis drill block
     ./aegis drill read-only
     ./aegis drill rotate
+    ./aegis drill recovery
 
 Each trips the rung for real on your servers, checks what it should have done, releases, and
 writes a row to `aegis.drill_result`. Run them after installing and after any change to the ladder.

@@ -12,6 +12,7 @@ dist/
 *.tfvars
 !*.tfvars.example
 *.enc.env
+/aegisforge.yaml
 secrets/
 .DS_Store
 .pytest_cache/

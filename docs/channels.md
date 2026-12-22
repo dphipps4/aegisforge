@@ -10,9 +10,14 @@ itself: if one is down, the others still deliver.
 | Better Stack | A phone call when the ladder trips; outside uptime checks; heartbeats for scheduled jobs | A Better Stack account. Optional. |
 | Email | An independent second path for ladder events | A mail server. Off until configured. |
 
+> **Where version 1 stands.** Alert intake and the four channels are built and run in the compose
+> application. Each channel is turned on with one secret file, as below. The weekly test, the
+> Friday summary and the Better Stack sync are built as scripts with systemd timers
+> ([`intake/README.md`](../intake/README.md)); they are not yet part of the compose application.
+
 ## What is sent, and when
 
-Every event from the three detectors goes through one small service on the security server,
+Every event from the three detectors goes through one small service on the core host,
 **intake**. For each event it:
 
 1. writes one row to `aegis.alert`;
@@ -32,33 +37,56 @@ bans, or any ban for attacking SSH, does tell you.
 
 ## Setting up each channel
 
-Tokens are typed once into the console's Channels screen, or with the command below. They are
-written to Vault and never shown again. No token is ever stored in the database or in a file in
-the repository.
+A channel needs two things: its secret, and its switch.
+
+**The secret** is one small file of `key=value` lines in the secrets folder, at
+`channels/<name>`. Make it with whatever already makes your secrets, readable by alert intake
+(uid 10001), then restart intake. No token is ever stored in the database, in the settings file or
+in the repository. A channel with no file is off, and nothing else changes.
+
+**The switch** is the channel's row in `aegis.channel`. Turn it on from the console's Channels
+screen, or with SQL:
+
+```sql
+UPDATE aegis.channel SET enabled = true WHERE name = 'slack';
+```
+
+The console never sees a token. Its Channels screen switches a channel on or off, sets the level
+it sends at, and shows the result of its last test.
 
 ### ntfy
 
-On from the start. Install the ntfy app on your phone, point it at your security server on the
-administration path, and subscribe to the topic `alerts` with the read token that setup printed
-once.
+Switched on from the start. Start the `ntfy` profile, or use an ntfy server you already run. The
+file `channels/ntfy`:
+
+    url=https://ntfy.example.com
+    token=the token intake publishes with
+
+Install the ntfy app on your phone, point it at the same address, and subscribe to the topic
+`alerts` with a read token. The address in the app must match `NTFY_BASE_URL` exactly: `http`
+against `https`, a name against a number, even a trailing slash. If it does not, no push arrives
+and nothing is logged as an error at either end.
 
 ### Slack
 
-In Slack: **Apps**, **Incoming Webhooks**, **Add to Slack**, choose a channel, copy the URL.
+In Slack: **Apps**, **Incoming Webhooks**, **Add to Slack**, choose a channel, copy the URL. The
+file `channels/slack`:
 
-    ./aegis channels set slack
+    webhook=https://hooks.slack.com/services/...
 
 ### Better Stack
 
-Create a team for AegisForge, then an API token under **Settings**, **API tokens**.
+Create a team for AegisForge, then an API token under **Settings**, **API tokens**. The file
+`channels/betterstack`:
 
-    ./aegis channels set betterstack
-    ./aegis betterstack sync
+    token=your API token
 
-The second command creates, from the file `intake/betterstack.example.json` that you copy and edit:
+Then create the outside checks. Copy `intake/betterstack.example.json`, edit it, and run the sync
+from a checkout, as [`intake/README.md`](../intake/README.md) describes. It shows its plan first
+and changes nothing until you add `--apply`. It creates:
 
 - **uptime checks** on your site from outside, every 5 minutes, which open an incident only after
-  5 minutes of continued failure. Shorter than that, and every deploy looks like an outage;
+  5 minutes of continued failure. Any shorter, and every deploy looks like an outage;
 - **heartbeats**, one for each scheduled job (backups, the weekly channel test, the monthly
   recovery drill). A job that does not report in time opens an incident by itself. This is what
   catches a backup that silently stopped.
@@ -68,9 +96,16 @@ well. With both that and the direct Slack channel on, an incident appears twice 
 
 ### Email
 
-    ./aegis channels set email
+The file `channels/email`:
 
-Asks for a mail server, a sender and a recipient. Connections use TLS 1.2 or newer.
+    host=mail.example.com
+    port=587
+    from=aegisforge@example.com
+    to=you@example.com
+    user=aegisforge
+    password=the mail server's password
+
+Connections use TLS 1.2 or newer, and the server's certificate and name are checked.
 
 ## Limits that stop a flood
 
@@ -81,13 +116,11 @@ Asks for a mail server, a sender and a recipient. Connections use TLS 1.2 or new
 
 ## The weekly test
 
-Every Monday one marked **TEST** message goes down every channel at quiet priority, so it does not
-wake anyone. Each channel's result is shown on the Channels screen. A channel that fails its test
+Every Monday, one marked **TEST** message goes down every channel at quiet priority, so it wakes
+nobody. Each channel's result is shown on the Channels screen. A channel that fails its test
 is itself an alert, through the others, and through a heartbeat that the test must report to.
 
-Send one now from the Channels screen, or:
-
-    ./aegis channels test
+Send one now with **Send a test** on the Channels screen.
 
 ## When things are down
 
