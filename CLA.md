@@ -20,7 +20,7 @@ the following for that contribution and any later one to this repository.
    rights to what you write, you have their permission.
 5. **No warranty.** You provide it as is.
 6. **It stays open.** The maintainer commits that every contribution accepted into this
-   repository will continue to be published under the AGPL version 3 or a later version of it.
+   repository will continue to be published under the AGPL version 3.
 
 ## How to agree
 

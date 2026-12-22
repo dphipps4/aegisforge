@@ -62,7 +62,8 @@ then open a pull request; see [CONTRIBUTING.md](CONTRIBUTING.md). To report a vu
 
 ## License
 
-AegisForge is free software under the [GNU Affero General Public License, version 3](LICENSE).
+AegisForge is free software under the [GNU Affero General Public License, version 3](LICENSE),
+and no later version (`AGPL-3.0-only`).
 You may use it, change it and run it for any purpose. If you offer a changed version to others,
 including as a service over a network, you must publish your changes under the same license.
 
