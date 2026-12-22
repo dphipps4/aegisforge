@@ -6,7 +6,8 @@
 
 Both write a file only when its content differs, so an unchanged file is never rewritten (a
 rewrite with identical content is what the file-integrity monitor would otherwise report).
-An installer returns {"changed": [paths], "unchanged": [paths], "servers": {...}} and raises
+An installer returns {"changed": [paths], "unchanged": [paths], "servers": {...}} (the local one
+also "removed": files of ours no longer rendered) and raises
 InstallError, naming the server, when a server fails; servers after it are left on their previous files.
 """
 from __future__ import annotations
@@ -47,6 +48,10 @@ def sha256(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
+# The folders of an install target that hold only rendered files, one per detector.
+OWNED = ("falco", "wazuh", "crowdsec")
+
+
 class LocalDirectory:
     def __init__(self, target: str | Path):
         self.target = Path(target)
@@ -63,7 +68,18 @@ class LocalDirectory:
             staging.write_text(text)
             staging.replace(dest)
             changed.append(path)
-        return {"changed": changed, "unchanged": unchanged, "servers": {"local": {"changed": changed}}}
+        # A file of ours that is no longer rendered goes: a lesson switched off must stop applying.
+        # Only inside the detectors' own folders; anything else in the target is not ours to touch.
+        removed = []
+        for top in OWNED:
+            root = self.target / top
+            for old in sorted(p for p in root.rglob("*") if p.is_file()) if root.is_dir() else []:
+                rel = old.relative_to(self.target).as_posix()
+                if rel not in files and not rel.endswith(".part"):
+                    old.unlink()
+                    removed.append(rel)
+        return {"changed": changed, "unchanged": unchanged, "removed": removed,
+                "servers": {"local": {"changed": changed, "removed": removed}}}
 
 
 Run = Callable[[list[str]], tuple[int, str]]

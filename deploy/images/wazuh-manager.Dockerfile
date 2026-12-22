@@ -5,5 +5,8 @@ FROM wazuh/wazuh-manager:4.14.8@sha256:6b53d4cc5c013b08157471d11f7a7c2c45f9e8238
 COPY deploy/config/wazuh/ossec.conf /wazuh-config-mount/etc/ossec.conf
 COPY deploy/config/wazuh/custom-aegis /wazuh-integrations-stage/custom-aegis
 COPY intake/wazuh_integration.py /wazuh-integrations-stage/custom-aegis.py
+# The prover and loader, run by the image's own supervisor beside the manager's daemons.
+COPY --chmod=0755 deploy/images/aegis-rules.sh /usr/local/bin/aegis-rules
+COPY --chmod=0755 deploy/images/wazuh-manager-rules-run.sh /etc/services.d/aegis-rules/run
 COPY --chmod=0755 deploy/images/wazuh-manager-start.sh /aegis-start.sh
 ENTRYPOINT ["/bin/bash", "/aegis-start.sh"]

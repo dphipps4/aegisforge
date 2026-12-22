@@ -13,6 +13,15 @@ services:
       dockerfile: deploy/tune.Dockerfile
   tune:
     build: *tune
+  falco:
+    build:
+      context: ../..
+      dockerfile: deploy/images/falco.Dockerfile
+  crowdsec: &crowdsec
+    build:
+      context: ../..
+      dockerfile: deploy/images/crowdsec.Dockerfile
+  crowdsec-agent: *crowdsec
   wazuh-agent:
     build:
       context: ../..

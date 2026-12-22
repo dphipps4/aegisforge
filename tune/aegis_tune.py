@@ -9,6 +9,9 @@ NOTHING; the run row says which check failed. A preview run renders and proves a
     aegis_tune.py --once                  take the oldest 'asked' run and finish it
     aegis_tune.py --watch [--interval N]  do that forever
     aegis_tune.py --render-only DIR       render the database's lessons into DIR, touch nothing else
+    aegis_tune.py --candidate-dir DIR --verdict-dir DIR
+                                          with any of the above: the detectors prove each candidate
+                                          themselves, inside their own containers (tune/prove.py, Detectors)
     aegis_tune.py --from-sql              read, render, check floors and prove from the database named by the
                                           PG* variables, claim and write no run row, print the checks as JSON
 
@@ -109,7 +112,8 @@ def describe_changes(lessons: list[dict], previous: dict | None, files: dict[str
 # ---------------------------------------------------------------------------------------------
 def run_pipeline(lessons: list[dict], settings: dict | None, installer: install.Installer | None, *,
                  preview: bool = False, docker: bool = True, allow_unproven: bool = False,
-                 runner: prove.Runner = prove.subprocess_runner) -> dict[str, Any]:
+                 runner: prove.Runner = prove.subprocess_runner,
+                 detectors: prove.Detectors | None = None) -> dict[str, Any]:
     """Everything but the database. Returns {"state", "files", "rendered", "checks", "error", "installed"}."""
     cfg = render.merged_settings(settings)
     out: dict[str, Any] = {"state": "failed", "files": {}, "rendered": {}, "checks": [], "error": "", "installed": None}
@@ -130,7 +134,7 @@ def run_pipeline(lessons: list[dict], settings: dict | None, installer: install.
         out["error"] = "Refused, nothing installed. " + " ".join(c["detail"] for c in broken)
         return out
 
-    proofs = prove.prove(rendered, lessons, cfg, runner=runner, docker=docker)
+    proofs = prove.prove(rendered, lessons, cfg, runner=runner, docker=docker, detectors=detectors)
     out["checks"] += proofs
     failed = [c for c in proofs if c["ok"] is False]
     unrun = [c for c in proofs if c["ok"] is None]
@@ -153,8 +157,10 @@ def run_pipeline(lessons: list[dict], settings: dict | None, installer: install.
         out["error"] = f"Install failed: {error}. Servers not yet reached stay on their previous files."
         return out
     changed = len(out["installed"]["changed"])
+    removed = len(out["installed"].get("removed", []))
     out["checks"].append(prove.result("install", True, f"{changed} files written, "
-                                      f"{len(out['installed']['unchanged'])} already identical"))
+                                      f"{len(out['installed']['unchanged'])} already identical"
+                                      + (f", {removed} no longer rendered and removed" if removed else "")))
     out["state"] = "installed"
     return out
 
@@ -182,7 +188,7 @@ def record(conn: psycopg.Connection, run_id: str, outcome: dict, changes: list[d
 
 def process_once(conn: psycopg.Connection, settings: dict | None, installer: install.Installer | None, *,
                  docker: bool = True, allow_unproven: bool = False, runner: prove.Runner = prove.subprocess_runner,
-                 log=print) -> str | None:
+                 log=print, detectors: prove.Detectors | None = None) -> str | None:
     """Take the oldest asked run and finish it. Returns its final state, or None when nothing was asked."""
     run = claim_next(conn)
     if not run:
@@ -190,7 +196,7 @@ def process_once(conn: psycopg.Connection, settings: dict | None, installer: ins
     try:
         lessons = read_lessons(conn)
         outcome = run_pipeline(lessons, settings, installer, preview=run["preview"], docker=docker,
-                               allow_unproven=allow_unproven, runner=runner)
+                               allow_unproven=allow_unproven, runner=runner, detectors=detectors)
         changes = describe_changes(lessons, last_installed(conn), outcome["rendered"]) if outcome["rendered"] else []
     except Exception as error:   # the row must never be left 'running'
         outcome, changes = {"state": "failed", "files": {}, "error": f"The tuning script crashed: {error}",
@@ -240,8 +246,23 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--interval", type=int, default=5, help="seconds between looks in --watch")
     parser.add_argument("--no-docker", action="store_true", help="skip the proofs that need Docker")
     parser.add_argument("--allow-unproven", action="store_true", help="install even when a proof could not run")
+    parser.add_argument("--candidate-dir", help="write each candidate here for the detectors to prove themselves")
+    parser.add_argument("--verdict-dir", help="where the detectors write their answers")
+    parser.add_argument("--detectors", default=os.environ.get("AEGIS_TUNE_DETECTORS", "falco,wazuh,crowdsec"),
+                        help="the detectors whose answer is waited for, comma separated")
+    parser.add_argument("--verdict-wait", type=int, default=180, help="seconds to wait for the detectors")
     args = parser.parse_args(argv)
     settings = load_settings(args.settings)
+
+    if bool(args.candidate_dir) != bool(args.verdict_dir):
+        parser.error("--candidate-dir and --verdict-dir go together")
+    detectors = None
+    if args.candidate_dir:
+        names = [n.strip() for n in args.detectors.split(",") if n.strip()]
+        unknown = sorted(set(names) - set(prove.Detectors.CHECKS))
+        if unknown:
+            parser.error(f"unknown detector: {', '.join(unknown)}")
+        detectors = prove.Detectors(args.candidate_dir, args.verdict_dir, names, wait=args.verdict_wait)
 
     with psycopg.connect(connection_string()) as conn:
         if args.render_only:
@@ -256,7 +277,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.from_sql:
             lessons = read_lessons(conn)
             outcome = run_pipeline(lessons, settings, None, preview=True, docker=not args.no_docker,
-                                   allow_unproven=args.allow_unproven)
+                                   allow_unproven=args.allow_unproven, detectors=detectors)
             print(json.dumps({"state": outcome["state"], "error": outcome["error"], "checks": outcome["checks"]},
                              indent=2, default=str))
             return 0 if outcome["state"] == "installed" else 1
@@ -265,7 +286,7 @@ def main(argv: list[str] | None = None) -> int:
         signal.signal(signal.SIGTERM, lambda *_: stop.update(now=True))
         while True:
             state = process_once(conn, settings, installer, docker=not args.no_docker,
-                                 allow_unproven=args.allow_unproven)
+                                 allow_unproven=args.allow_unproven, detectors=detectors)
             if args.once:
                 return 0 if state in (None, "installed") else 1
             if state is None:

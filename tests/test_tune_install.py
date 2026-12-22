@@ -54,6 +54,22 @@ class Fake:
 HOSTS = {"web": "web.example.invalid", "data": "data.example.invalid", "security": "security.example.invalid"}
 
 
+def test_local_directory_removes_a_file_no_longer_rendered_and_nothing_that_is_not_ours(tmp_path):
+    # Measured 2026-12-19: a CrowdSec lesson switched off stayed in force, because its parser file stayed.
+    installer = install.LocalDirectory(tmp_path)
+    retired = "crowdsec/parsers/s02-enrich/aegis-a-lesson-since-switched-off.yaml"
+    installer.install({**FILES, retired: "name: retired\n"})
+    (tmp_path / "candidate/abc").mkdir(parents=True)
+    (tmp_path / "candidate/abc/READY").write_text("")
+    (tmp_path / "falco/aegis_overrides.yaml.part").write_text("half written")
+    again = installer.install(FILES)
+    assert again["removed"] == [retired] and not (tmp_path / retired).exists()
+    assert (tmp_path / "candidate/abc/READY").is_file(), "the candidate folder is not the installer's to clean"
+    assert (tmp_path / "falco/aegis_overrides.yaml.part").is_file()
+    assert again["changed"] == [] and sorted(again["unchanged"]) == sorted(FILES)
+    assert installer.install(FILES)["removed"] == []
+
+
 def test_remote_plan_sends_falco_everywhere_and_the_rest_to_the_security_server():
     plan = install.Remote(HOSTS, runner=Fake()).plan(FILES)
     assert set(plan) == {"web", "data", "security"}
