@@ -1,7 +1,7 @@
 type: leaky
 name: product/login-burst
 description: "Many failed sign-ins to the product from one address"
-filter: "evt.Meta.log_type == 'http_access-log' && evt.Parsed.request == '/login' && evt.Parsed.status == '401'"
+filter: "evt.Meta.service == 'http' && evt.Meta.http_path == '/login' && evt.Meta.http_status == '401'"
 groupby: evt.Meta.source_ip
 capacity: 10
 leakspeed: 30s

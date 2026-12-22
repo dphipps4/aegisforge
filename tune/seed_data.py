@@ -90,6 +90,30 @@ FALCO = [
         ],
     },
     {
+        "slug": "security-agent-container-reads-protected-files",
+        "title": "The security agent's own container reading protected files is normal",
+        "kind": "quiet",
+        "match": {"rule": "Read sensitive file untrusted", "container": "aegis-wazuh-agent", "proc_in": WAZUH_DAEMONS},
+        "action": {"do": "quiet"},
+        "reason": ("The same accusation as on a host, in the one compose application: there the agent runs in the "
+                   "container aegis-wazuh-agent, which the host lesson does not name, so the product's own agent "
+                   "told a person each time it hashed the password file. Scoped to that container and those "
+                   "daemons: any other program in it, and the same daemon's name in any other container, still alarm."),
+        "seen_count": 46, "seen_period": "in 10 hours on one host, found by aegis report on 2026-12-20",
+        "samples": [
+            ours(fe(**{"container.name": "aegis-wazuh-agent", "proc.name": "wazuh-modulesd", "fd.name": "/etc/shadow"}),
+                 note="The agent's configuration assessment reading /etc/shadow."),
+            ours(fe(**{"container.name": "aegis-wazuh-agent", "proc.name": "wazuh-syscheckd", "fd.name": "/etc/shadow"}),
+                 note="The file integrity monitor hashing /etc/shadow."),
+            neighbor(fe(**{"container.name": "web-app", "proc.name": "wazuh-modulesd", "fd.name": "/etc/shadow"}),
+                     "Read sensitive file untrusted", 0, note="A container naming its process the same still alarms.",
+                     alarms=True),
+            neighbor(fe(**{"container.name": "aegis-wazuh-agent", "proc.name": "cat", "fd.name": "/etc/shadow"}),
+                     "Read sensitive file untrusted", 0, note="Any other program in the agent's container still alarms.",
+                     alarms=True),
+        ],
+    },
+    {
         "slug": "deploy-wipes-old-settings-file",
         "title": "Our deploy wiping its old settings file is normal",
         "kind": "quiet",
@@ -650,6 +674,24 @@ WAZUH = [
                    "deploy explains pages, at most hourly per path while the drift lasts."),
         "seen_count": None, "seen_period": "",
         "samples": [],
+    },
+    {
+        "slug": "detection-trace-canary",
+        "title": "A detection trace: someone ran aegis trace, and this is its canary file",
+        "kind": "level",
+        "match": {"parent_rule": ["554"], "field": "file", "pattern": r"/aegis-trace-[A-Za-z0-9._-]+$"},
+        "action": {"do": "level", "level": 10, "cooldown": 10, "rule_id": 100901, "order": 90,
+                   "groups": ["syscheck", "aegis_trace"]},
+        "reason": ("`aegis trace` creates one empty file named aegis-trace-<marker> in the watched folder and "
+                   "follows it to a person's phone. The name is the whole test: nothing else on a server is "
+                   "called that, so this rule tells a person only when somebody asked to be told."),
+        "seen_count": None, "seen_period": "",
+        "samples": [
+            neighbor(syscheck(554, "data", "/host/etc/aegis-trace-check-1"), 100901, 10, via="syscheck",
+                     note="The canary a trace leaves."),
+            neighbor(syscheck(554, "data", "/host/etc/aegis-tracer.conf"), 554, 5, via="syscheck",
+                     note="A file that only resembles the canary's name stays the stock rule."),
+        ],
     },
     {
         "slug": "web-host-critical-files-changed",

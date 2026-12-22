@@ -38,6 +38,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from aegis_db import ChannelStore, Database, DatabaseDown, DatabaseRejected, Spool  # noqa: E402
 from aegis_normalize import (BadEvent, alert_message, from_crowdsec, from_falco, from_wazuh,  # noqa: E402
                              ladder_message)
+import aegis_hooks  # noqa: E402
 from aegis_scrub import evidence, scrub  # noqa: E402
 from channels import build_channels  # noqa: E402
 from channels.base import Message  # noqa: E402
@@ -56,6 +57,8 @@ class Config:
     spool_dir: Path = Path("/var/lib/aegisforge/intake-spool")
     cache_path: Path = Path("/var/lib/aegisforge/intake-channels.json")
     # The rules the core host published for the other hosts, and the read-only token that fetches them.
+    # The consumer's own folder, for its hooks.yaml: what to call when the ladder trips and releases.
+    config_dir: Path = Path("/config")
     rules_dir: Path = Path("/rules")
     rules_token_file: Path = Path("/run/aegisforge/rules-token")
     bind: str = "127.0.0.1"
@@ -68,7 +71,7 @@ class Config:
         """Paths and the listen address only; no secret ever comes from the environment."""
         cfg = cls()
         for name in ("token_file", "secret_dir", "dsn_file", "roles_file", "state_dir", "spool_dir", "cache_path",
-                     "rules_dir", "rules_token_file"):
+                     "rules_dir", "rules_token_file", "config_dir"):
             value = os.environ.get(f"AEGIS_INTAKE_{name.upper()}")
             if value:
                 setattr(cfg, name, Path(value))
@@ -174,13 +177,42 @@ class Intake:
             if alert.state != "blocked":
                 alert.state = "told" if alert.told_channels else "recorded"
             stored = self.persist(alert)
+            # One line per alert, so that `aegis trace` and a person reading the log can follow one in.
+            self.say(f"took {alert.detector} {alert.rule_id} L{alert.level} from {alert.server or 'a server'}: {alert.state}"
+                     + (f", told {', '.join(alert.told_channels)}" if alert.told_channels else ""))
             out.append({"id": alert.id, "state": alert.state, "told": alert.told_channels, "stored": stored})
             last = results
         return {"alerts": out, "channels": last}
 
-    def handle_ladder(self, payload) -> dict:
+    def handle_ladder(self, payload, wait: bool = True) -> dict:
+        """Tell every channel, then call the consumer's own hooks for a trip or a release. The channels
+        come first and are answered for; the hooks run after (in the background when `wait` is false,
+        so the ladder is never kept waiting), and one that fails is said on every channel by name."""
         msg = ladder_message(payload)
-        return {"event": msg.event, "channels": self.dispatch(msg, ladder=True)}
+        out = {"event": msg.event, "channels": self.dispatch(msg, ladder=True)}
+        if msg.event not in aegis_hooks.EVENTS:
+            return out
+        if wait:
+            out["hooks"] = self.call_hooks(msg.event, msg.server)
+        else:
+            threading.Thread(target=self.call_hooks, args=(msg.event, msg.server), daemon=True).start()
+            out["hooks"] = "started"
+        return out
+
+    def call_hooks(self, event: str, server: str) -> dict[str, str]:
+        try:
+            results = aegis_hooks.run(self.config.config_dir, event, server)
+        except Exception as exc:  # noqa: BLE001 - nothing about a hook may break intake
+            results = {"hooks.yaml": f"failed: {type(exc).__name__}"}
+        failed = {name: why for name, why in results.items() if why != "ok"}
+        if results:
+            self.say(f"hooks for {event} on {server or 'a server'}: " + ", ".join(f"{n} {w}" for n, w in results.items()))
+        if failed:
+            self.dispatch(Message("alert", f"[aegisforge L12] A hook did not run on {event}",
+                                  f"server: {server}\n" + "\n".join(f"{n}: {w}" for n, w in failed.items())
+                                  + "\nThe containment itself is unchanged. Do this hook's work by hand.",
+                                  level=12, detector="aegisforge", rule_id="hook-failed", server=server))
+        return results
 
     def replay(self) -> int:
         """Write the spool to the database now. Called by the background loop."""
@@ -257,6 +289,19 @@ def make_handler(intake: Intake):
                                               level=12, detector="aegisforge", rule_id="rules-refused", server=host))
             self._reply(200, {"told": sorted(n for n, r in results.items() if r["status"] == "sent")})
 
+        def _watch(self, payload) -> dict:
+            """A watch (Vault, drift) found something no detector sees. Told, not stored, like a refused
+            pull. `call` asks the phone channel to ring: a sealed or restarted Vault does."""
+            if not isinstance(payload, dict) or not payload.get("rule") or not payload.get("summary"):
+                raise BadEvent("a watch says rule and summary")
+            server, rule = str(payload.get("server", ""))[:80], str(payload["rule"])[:60]
+            summary, call = str(payload["summary"])[:600], payload.get("call") is True
+            level = 12 if call else 10
+            intake.say(f"watch {rule} on {server or 'a host'}: {summary}")
+            results = intake.dispatch(Message("alert", f"[aegisforge L{level}] {summary}"[:160], f"server: {server}\nwatch: {rule}\n{summary}",
+                                              level=level, detector="aegisforge", rule_id=f"watch:{rule}", server=server, urgent=call))
+            return {"told": sorted(n for n, r in results.items() if r["status"] == "sent")}
+
         def _rules(self, name: str) -> None:
             """The rules the tuning script published for the other hosts: the signed manifest, its
             signature, and the files that manifest lists and no other. Read-only, behind its own token:
@@ -286,7 +331,7 @@ def make_handler(intake: Intake):
             path = self.path.split("?")[0]
             if path == "/v1/rules/refused":
                 return self._rules_refused()
-            if path not in routes and path != "/v1/ladder":
+            if path not in routes and path not in ("/v1/ladder", "/v1/watch"):
                 return self._reply(404, {"error": "not found"})
             if not intake.token():
                 return self._reply(503, {"error": "no intake token is installed, so nothing is accepted"})
@@ -297,7 +342,12 @@ def make_handler(intake: Intake):
                 if not 0 < length <= MAX_BODY:
                     return self._reply(400, {"error": "body missing or over 1 MB"})
                 payload = json.loads(self.rfile.read(length))
-                result = intake.handle_ladder(payload) if path == "/v1/ladder" else intake.handle(routes[path], payload)
+                if path == "/v1/watch":
+                    result = self._watch(payload)
+                elif path == "/v1/ladder":
+                    result = intake.handle_ladder(payload, wait=False)
+                else:
+                    result = intake.handle(routes[path], payload)
             except (ValueError, BadEvent) as exc:
                 return self._reply(400, {"error": scrub(str(exc))[:200]})
             except Exception as exc:  # noqa: BLE001

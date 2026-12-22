@@ -64,6 +64,13 @@ INTAKE_TOKEN_FILE=$(setting INTAKE_TOKEN_FILE "$RUN_DIR/intake-token")
 EVIDENCE_REMOTE=$(setting EVIDENCE_REMOTE "")          # an rsync destination, offsite
 EVIDENCE_SSH=$(setting EVIDENCE_SSH "ssh -o ConnectTimeout=10 -o BatchMode=yes")
 SERVER=$(setting SERVER data)
+# Vault's dynamic database logins, ended on a trip with a credential that can do nothing else: an
+# AppRole whose policy is `sys/leases/revoke-prefix/<prefix>` and no more. Two lines in the file:
+# the role-id, then the secret-id. No file, no step. They reach Vault's container on standard input.
+VAULT_APPROLE_FILE=$(setting VAULT_APPROLE_FILE /etc/aegisforge/ladder-approle)
+VAULT_LEASE_PREFIX=$(setting VAULT_LEASE_PREFIX database/creds)
+VAULT_EXEC=$(setting VAULT_EXEC "docker exec -i aegis-vault")
+[[ "$VAULT_LEASE_PREFIX" =~ ^[A-Za-z0-9_/-]+$ ]] || { echo "refused: '$VAULT_LEASE_PREFIX' is not a plain lease prefix" >&2; exit 2; }
 
 # The limit is a ceiling. A bad or larger value falls back to it, so no spelling of the settings
 # arms a longer hold.
@@ -81,14 +88,29 @@ log() { logger -t aegis-ladder "$*" 2>/dev/null || true; echo "$*"; }
 # undo containment.
 tell() { # action, rung, summary
   [[ -n "$INTAKE_URL" && -r "$INTAKE_TOKEN_FILE" ]] || { log "not told ($1): intake is not configured"; return 0; }
-  local body
-  body=$(printf '{"action":"%s","rung":%s,"server":"%s","summary":"%s"}' "$1" "$2" "$SERVER" "${3//\"/\'}")
+  local body summary=$3 apostrophe="'"
+  # The summary goes inside a JSON string: a double quote becomes an apostrophe, and a backslash or
+  # a control character becomes nothing, so no reason a rule gives can make the body unreadable.
+  summary=${summary//\\/}
+  summary=${summary//\"/$apostrophe}
+  summary=$(printf '%s' "$summary" | tr -d '\000-\037')
+  # "event" is the name intake reads. (This used to say "action", which intake answered 400.)
+  body=$(printf '{"event":"%s","rung":%s,"server":"%s","summary":"%s"}' "$1" "$2" "$SERVER" "$summary")
   printf 'header = "Authorization: Bearer %s"\nheader = "Content-Type: application/json"\n' "$(cat "$INTAKE_TOKEN_FILE")" \
     | timeout 15 curl -s -m 10 -K - -d "$body" "$INTAKE_URL/v1/ladder" >/dev/null 2>&1 || log "not told ($1): intake did not answer"
   return 0
 }
 
 sql() { printf '%s\n' "$1" | timeout 30 $PSQL; }
+
+# End every dynamic database login Vault has handed out, so a stolen one stops working now and not
+# at the end of its lease. Returns 1 when there is no credential for it (the step is then skipped).
+revoke_leases() {
+  [[ -r "$VAULT_APPROLE_FILE" ]] || return 1
+  # shellcheck disable=SC2016  # expanded by the shell inside Vault's container, not this one
+  timeout 30 $VAULT_EXEC sh -c 'read -r rid; read -r sid; T=$(vault write -field=token auth/approle/login role_id="$rid" secret_id="$sid") && VAULT_TOKEN="$T" vault lease revoke -prefix "$1"' \
+    sh "$VAULT_LEASE_PREFIX" < "$VAULT_APPROLE_FILE"
+}
 
 read_only_on() {
   sql "REVOKE $RW_GROUP FROM $PRODUCT_LOGIN; GRANT $RO_GROUP TO $PRODUCT_LOGIN;
@@ -168,6 +190,14 @@ cmd_trip() {
   if [[ "$RUNG2_MODE" == automatic ]]; then            # 3. rung 2
     read_only_on >>"$evidence/read-only.log" 2>&1 && rungs="Block and Read-only" || true
   fi
+  # 4. the credential reflex: every dynamic database login ended. The product asks Vault for a new
+  # one on its next query, so this costs it one reconnect.
+  if revoke_leases >>"$evidence/vault-revoke.log" 2>&1; then
+    rungs="$rungs; Vault's database logins are revoked"
+  elif [[ -r "$VAULT_APPROLE_FILE" ]]; then
+    rungs="$rungs; Vault's database logins could NOT be revoked (see vault-revoke.log)"
+  fi
+  # Telling intake is also what calls the consumer's own hooks (hooks.yaml in their folder).
   tell trip 1 "Contained on $SERVER at $stamp: $reason. $rungs are on. Evidence is saved. Releases by itself in $RELEASE_MINUTES minutes unless held."
 
   # 5. the bounded release. A transient timer: nothing to install, nothing left behind.

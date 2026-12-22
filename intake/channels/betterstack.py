@@ -112,7 +112,8 @@ class BetterStack(Channel):
         return {**base, "name": f"{msg.detector.upper()} L{msg.level} {title}"[:120],
                 "summary": f"{msg.detector} level {msg.level}, rule {rule} on {server}: {title}"[:240],
                 "description": f"Server: {server}\nRule: {rule}\nLevel: {msg.level}\n\n{ev}",
-                "call": False, "push": True}
+                # An alert rings only when it says it must be heard at once: a sealed or restarted Vault.
+                "call": bool(msg.urgent) and bool(settings.get("call_on_watch", True)), "push": True}
 
     # -- sending ------------------------------------------------------------------------------
     def send(self, msg: Message, settings: dict) -> tuple[bool, str]:

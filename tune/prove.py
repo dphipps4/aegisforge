@@ -286,11 +286,15 @@ def prove_falco_load(files: dict[str, str], runner: Runner, timeout: int = 600) 
         return result(name, None, f"could not run: {why}")
     pin = PINS["falco"]
     with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp, "aegis_overrides.yaml")
-        path.write_text(files["falco/aegis_overrides.yaml"])
+        # Every Falco file of the candidate, in name order as the running Falco loads them: ours, then
+        # a consumer's own.
+        names = sorted(p for p in files if p.startswith("falco/"))
+        for path in names:
+            Path(tmp, Path(path).name).write_text(files[path])
         argv = ["docker", "run", "--rm"] + (["--platform", pin["platform"]] if pin["platform"] else []) + [
-            "--entrypoint", "/usr/bin/falco", "-v", f"{path}:/v/0.yaml:ro", pin["ref"],
-            "-V", "/etc/falco/falco_rules.yaml", "-V", "/v/0.yaml"]
+            "--entrypoint", "/usr/bin/falco", "-v", f"{tmp}:/v:ro", pin["ref"], "-V", "/etc/falco/falco_rules.yaml"]
+        for path in names:
+            argv += ["-V", f"/v/{Path(path).name}"]
         code, out, err = runner(argv, timeout)
     text = (out + err).strip()
     if code == 0:
@@ -435,8 +439,10 @@ class Detectors:
 
 def prove(files: dict[str, str], lessons: list[dict], settings: dict | None = None, *,
           runner: Runner = subprocess_runner, docker: bool = True, detectors: Detectors | None = None,
-          extra: list[tuple[dict, dict]] | None = None) -> list[dict]:
+          extra: list[tuple[dict, dict]] | None = None, replays: dict[str, list[dict]] | None = None) -> list[dict]:
     cfg = render.merged_settings(settings)
+    replays = replays or {}
+    wanted = [(n, replays.get(d) or []) for d, n in (("crowdsec", "crowdsec.explain"), ("falco", "falco.live"))]
     checks = [
         prove_wazuh_wellformed(files),
         prove_wazuh_offline(files, lessons, cfg),
@@ -447,10 +453,19 @@ def prove(files: dict[str, str], lessons: list[dict], settings: dict | None = No
     ]
     if detectors is not None:
         checks += detectors.prove(files, lessons, cfg, extra)
+        # A replay starts a detector's image through Docker, which the tuning container does not have.
+        checks += [result(n, None, f"could not run: {len(items)} replays need Docker; run them in your pipeline "
+                                   "with prove DIR --docker") for n, items in wanted if items]
     elif docker:
+        from tune import replay
         checks.append(prove_falco_load(files, runner))
         checks.append(prove_wazuh_logtest(files, lessons, cfg, runner, extra=extra))
+        if replays.get("crowdsec"):
+            checks.append(replay.prove_crowdsec_explain(files, replays["crowdsec"], runner, cfg))
+        if replays.get("falco"):
+            checks.append(replay.prove_falco_live(files, replays["falco"], runner))
     else:
         checks.append(result("falco.load", None, "could not run: Docker proofs were switched off"))
         checks.append(result("wazuh.logtest", None, "could not run: Docker proofs were switched off"))
+        checks += [result(n, None, "could not run: Docker proofs were switched off") for n, items in wanted if items]
     return checks

@@ -6,6 +6,8 @@ services:
     profiles: !reset []
   falco:
     profiles: !reset []
+  falcosidekick:
+    profiles: !reset []
   intake:
     profiles: !reset []
   ntfy:

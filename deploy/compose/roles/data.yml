@@ -4,6 +4,8 @@
 services:
   falco:
     profiles: !reset []
+  falcosidekick:
+    profiles: !reset []
   postgres:
     profiles: !reset []
   rules-init:

@@ -106,9 +106,11 @@ services:
     restart: unless-stopped
     mem_limit: 448m
     privileged: true
-    # Falco writes its alerts to a file the Wazuh agent on this host reads, so there is one route
-    # for every event: detector, then Wazuh, then intake.
-    command: ["/usr/bin/falco", "-o", "engine.kind=modern_ebpf", "-o", "json_output=true", "-o", "stdout_output.enabled=false", "-o", "file_output.enabled=true", "-o", "file_output.keep_alive=true", "-o", "file_output.filename=/var/log/aegisforge/falco.json", "-o", "rules_files[]=/rules/falco"]
+    # Falco sends each event two ways. To falcosidekick, which posts it to intake: that is how a
+    # person is told. And to a file the Wazuh agent on this host reads, as a record. The file alone
+    # tells nobody (no Wazuh rule raises a Falco event), which `aegis drill attack` found on
+    # 2026-12-20 when this file had only that route.
+    command: ["/usr/bin/falco", "-o", "engine.kind=modern_ebpf", "-o", "json_output=true", "-o", "stdout_output.enabled=false", "-o", "file_output.enabled=true", "-o", "file_output.keep_alive=true", "-o", "file_output.filename=/var/log/aegisforge/falco.json", "-o", "http_output.enabled=true", "-o", "http_output.url=http://falcosidekick:2801", "-o", "rules_files[]=/rules/falco"]
     volumes:
       # Read-only, and only to name containers. See THE DOCKER SOCKET above.
       - /var/run/docker.sock:/host/var/run/docker.sock:ro
@@ -120,6 +122,29 @@ services:
       # Where it writes its answer to each candidate.
       - aegis-verdicts:/verdicts
       - aegis-falco-log:/var/log/aegisforge
+
+  falcosidekick:
+    profiles: [host]
+    # Falco's forwarder: posts each event of priority warning or above to intake.
+    image: falcosecurity/falcosidekick:2.31.1@sha256:fc0b4b7e4741011018dbd8e1f5311363902e7ca26a601c59efee4ca400b61000
+    container_name: aegis-falcosidekick
+    restart: unless-stopped
+    mem_limit: 128m
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # The token is read from its file and put into the request header at start, so it is never in
+    # this file or in the container's environment listing. Without it falcosidekick still starts
+    # and says so. The image runs as uid 1234, which must be able to read the token file.
+    entrypoint: ["sh", "-c", "t=$$(cat /run/aegisforge/intake-token 2>/dev/null); if [ -n \"$$t\" ]; then export WEBHOOK_CUSTOMHEADERS=\"Authorization:Bearer $$t\"; else echo 'falcosidekick: no intake token at /run/aegisforge/intake-token; starting without it, alerts will not reach intake' >&2; fi; exec ./falcosidekick"]
+    working_dir: /app
+    environment:
+      WEBHOOK_ADDRESS: ${AEGIS_INTAKE_URL:-http://intake:8480}/v1/falco
+      WEBHOOK_MINIMUMPRIORITY: ${AEGIS_FALCO_MINIMUM_PRIORITY:-warning}
+    volumes:
+      - *secrets-mount
 
   wazuh-agent:
     profiles: [host]
@@ -268,6 +293,49 @@ services:
       timeout: 10s
       retries: 3
 
+  watch:
+    profiles: [watch]
+    # Two things no detector sees, on a timer: Vault (sealed, flooded with requests or refusals) and drift (does every file a deploy left still hold what the deploy put there). Both are
+    # off until their setting names something. What it finds is told through intake.
+    image: ${AEGIS_IMAGE_INTAKE:-ghcr.io/dphipps4/aegisforge/intake:${AEGIS_VERSION:-edge}}
+    container_name: aegis-watch
+    restart: unless-stopped
+    mem_limit: 64m
+    read_only: true
+    # It runs as root with one capability: to read files whatever their owner, which is what hashing
+    # a deploy's files and reading Vault's audit log take. It writes only its own state.
+    user: "0"
+    cap_drop:
+      - ALL
+    cap_add:
+      - DAC_READ_SEARCH
+    security_opt:
+      - no-new-privileges:true
+    entrypoint: ["python3", "/opt/aegisforge/intake/aegis_watch.py"]
+    # The image's own health check asks intake's port, which this container does not open.
+    healthcheck:
+      disable: true
+    environment:
+      AEGIS_HOST_NAME: ${AEGIS_HOST_NAME:-host}
+      AEGIS_INTAKE_URL: ${AEGIS_INTAKE_URL:-http://intake:8480}
+      AEGIS_WATCH_STATE_DIR: /state
+      AEGIS_WATCH_VAULT_URL: ${AEGIS_WATCH_VAULT_URL:-}
+      AEGIS_WATCH_VAULT_CA: ${AEGIS_WATCH_VAULT_CA:-}
+      AEGIS_WATCH_DRIFT_ROOTS: ${AEGIS_WATCH_DRIFT_ROOTS:-}
+      AEGIS_WATCH_DRIFT_EVERY: ${AEGIS_WATCH_DRIFT_EVERY:-300}
+      AEGIS_WATCH_INTERVAL: ${AEGIS_WATCH_INTERVAL:-60}
+    volumes:
+      - *secrets-mount
+      # NO Docker socket: a socket mounted read-only still takes every command, so holding it is
+      # being root on the host. Without it the watch cannot see a restart count, a memory kill or
+      # memory use; a restarted or killed Vault comes up sealed, and that it does see, and phone.
+      # Vault's audit log, read-only. Only a count per minute is ever taken from it.
+      - ${AEGIS_VAULT_AUDIT:-aegis-vault-audit}:/vault-audit:ro
+      # The folder a deploy owns, read-only; name it in AEGIS_WATCH_DRIFT_ROOTS as /watched/deploy.
+      - ${AEGIS_WATCHED_DEPLOY:-aegis-watched-deploy}:/watched/deploy:ro
+      # Its own state, and the only place it writes. A folder of its own, so that root owns it.
+      - aegis-watch:/state
+
   intake:
     profiles: [core]
     # The one door for alerts: Wazuh, Falco and CrowdSec in, every channel out.
@@ -295,6 +363,8 @@ services:
       - *secrets-mount
       # The rules the tuning script published, which it serves to the other hosts' pullers.
       - aegis-rules:/rules:ro
+      # Your own folder, read-only, for its hooks.yaml: what to call when the ladder trips and releases.
+      - ${AEGIS_CONFIG:-aegis-config}:/config:ro
       # The spool and the channel cache: the only place it writes.
       - aegis-intake:/var/lib/aegisforge
     tmpfs:
@@ -469,6 +539,9 @@ volumes:
   aegis-tls:
   aegis-config:
   aegis-web-logs:
+  aegis-watch:
+  aegis-vault-audit:
+  aegis-watched-deploy:
   aegis-falco-log:
   aegis-rules:
   aegis-verdicts:

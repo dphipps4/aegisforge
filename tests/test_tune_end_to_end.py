@@ -106,7 +106,7 @@ def test_the_seed_loads_twice_and_every_quiet_lesson_has_both_samples(pg):
     admin = pg["admin"]
     counts = admin.execute("SELECT (SELECT count(*) FROM aegis.falco_tuning), (SELECT count(*) FROM aegis.crowdsec_tuning),"
                            " (SELECT count(*) FROM aegis.wazuh_tuning), (SELECT count(*) FROM aegis.tuning_sample)").fetchone()
-    assert counts[:3] == (7, 6, 25) and counts[3] == 89
+    assert counts[:3] == (8, 6, 26) and counts[3] == 95
     short = admin.execute(
         "SELECT t.slug FROM (SELECT 'falco', id, slug, kind FROM aegis.falco_tuning UNION ALL "
         "SELECT 'crowdsec', id, slug, kind FROM aegis.crowdsec_tuning UNION ALL "

@@ -27,27 +27,37 @@ from pathlib import Path
 ALERT_PATH = re.compile(r"/(?:tmp/[\w-]+|var/ossec(?:/[\w-]+)+)\.alert")
 URL_FILE = Path("/run/aegisforge/intake-url")
 TOKEN_FILE = Path("/run/aegisforge/intake-token")
+# In the one compose application intake is a service of the same project, so its name is its
+# address. A file is needed only when intake lives somewhere else.
+DEFAULT_URL = "http://intake:8480"
 TIMEOUT_SECONDS = 10
 
 
-def load_alert(argv_path: str, pattern: re.Pattern = ALERT_PATH, owner_uid: int = 0) -> dict:
+def load_alert(argv_path: str, pattern: re.Pattern = ALERT_PATH, owner_uid: int | None = None) -> dict:
+    """The alert the manager's integration daemon wrote. The file must be the daemon's own: owned by
+    root, or by the user this runs as (the daemon runs integrations as itself, and in the manager's
+    container that user is wazuh, not root). A file some other user left is refused."""
+    owners = {0, os.geteuid()} if owner_uid is None else {owner_uid}
     match = pattern.fullmatch(argv_path)
     if not match:
         raise ValueError("alert path does not match the expected pattern")
     path = match.group(0)
     if os.path.islink(path):
         raise ValueError("alert path is a symlink")
-    if os.lstat(path).st_uid != owner_uid:
+    if os.lstat(path).st_uid not in owners:
         raise ValueError("alert file is not owned by the expected user")
     with open(path) as handle:
         return json.load(handle)
 
 
 def post(alert: dict, url_file: Path = URL_FILE, token_file: Path = TOKEN_FILE) -> str:
-    url = url_file.read_text().strip()
+    try:
+        url = url_file.read_text().strip() or DEFAULT_URL
+    except FileNotFoundError:
+        url = DEFAULT_URL
     token = token_file.read_text().strip()
-    if not url or not token:
-        raise ValueError("no intake address or token is installed")
+    if not token:
+        raise ValueError("no intake token is installed")
     request = urllib.request.Request(
         url.rstrip("/") + "/v1/wazuh", data=json.dumps(alert).encode(), method="POST",
         headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"})

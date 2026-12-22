@@ -32,7 +32,7 @@ def refusals(path):
 
 def test_the_example_folder_is_proved(folder, capsys):
     code, out = prove(folder, capsys)
-    assert code == 0 and "PROVED: 2 lessons, 3 rule files, 5 samples" in out and "FAILED" not in out
+    assert code == 0 and "PROVED: 2 lessons, 3 rule files, 5 samples, 4 replays" in out and "FAILED" not in out
 
 
 def test_a_quiet_lesson_that_hides_its_own_neighbor_fails_and_names_the_sample(folder, capsys):
