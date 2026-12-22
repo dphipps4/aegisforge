@@ -16,6 +16,16 @@ packages; the file asks for exactly three permissions and holds no secret.
 
 ## Each release
 
+    just release
+
+That is the whole of it. With no version it makes the release candidate after the newest tag;
+`just release 1.0.0` names one. The script behind it, `tools/release.sh`, tags the commit GitHub
+has on the default branch, and only when that commit's checks are green; waits for the workflow;
+and then checks that every package can be pulled without signing in. It refuses a version that
+exists: a version means exact bytes and is never moved.
+
+By hand, the same thing is:
+
     git tag v1.0.0-rc.1
     git push origin v1.0.0-rc.1
 
@@ -25,7 +35,8 @@ A version with a hyphen is a release candidate and is marked as a pre-release.
 
 1. The run is green. Its last step but one verifies one image and the compose application against
    the identity the pullers use; a release they would refuse stops there.
-2. The packages are public: `falco`, `crowdsec`, `bouncer`, `wazuh-manager`, `wazuh-agent`, `intake`, `tune`,
+2. The packages are public (`just release` checks this, and `just release-check 1.0.0-rc.1` checks
+   it again): `falco`, `crowdsec`, `bouncer`, `wazuh-manager`, `wazuh-agent`, `intake`, `tune`,
    `scan`, `console`, `postgres`, `demo` and `compose`. GitHub makes a new package private; set each
    to public once.
 3. On a clean machine, a compose file that holds only this starts the laptop profiles:
