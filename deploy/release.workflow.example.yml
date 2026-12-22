@@ -1,15 +1,20 @@
-# The release workflow. THE MAINTAINER MOVES THIS FILE to .github/workflows/release.yml: it is kept
-# here only because the branch that wrote it does not touch .github.
+# The release workflow. THE MAINTAINER MOVES THIS FILE to .github/workflows/release.yml: it is his
+# repository's workflow folder and his signature, so it is kept here until he does. docs/releasing.md
+# says what to do and what to check.
 #
-# What it does, on a pushed version tag (v1.2.3):
-#   1. builds each image (intake, tune, demo, console, postgres) and pushes it to GitHub's container
-#      registry, named by DIGEST;
+# What it does, on a pushed version tag (v1.2.3, or v1.0.0-rc.1 for a release candidate):
+#   1. builds every image of the application and pushes it to GitHub's container registry, tagged
+#      with the version without its "v" (1.2.3) and named by DIGEST from then on;
 #   2. SIGNS each image with this workflow's own OpenID Connect identity (keyless: no signing key
 #      exists anywhere to be stolen);
-#   3. writes aegisforge-release.json, listing the wanted digests, signs it too, and attaches both
-#      to the GitHub release.
-# Each server's puller (deploy/install/puller.sh) reads that release, checks every signature names
-# exactly this file's identity, and only then starts the image.
+#   3. PUBLISHES THE COMPOSE APPLICATION, deploy/compose/aegisforge.yml, as
+#      ghcr.io/<owner>/<repo>/compose:<version>, with every image in it resolved to its digest, and
+#      signs that too. This is what a consumer includes:
+#          include:
+#            - path: oci://ghcr.io/<owner>/<repo>/compose:1.2.3
+#   4. writes aegisforge-release.json, listing the wanted digests, signs it, and attaches both to the
+#      GitHub release. Each server's puller (deploy/install/puller.sh) reads that release, checks every
+#      signature names exactly this file's identity, and only then starts the image.
 #
 # THE BUILD HOLDS NO SECRET AND CONNECTS TO NO SERVER. There is no deploy key and no stored network
 # credential to steal. The only authority it has is the short-lived token GitHub issues to this run:
@@ -17,7 +22,12 @@
 #
 # THE IDENTITY IS THE FILE'S PATH. The puller trusts a signature only if its certificate names
 # https://github.com/<owner>/<repo>/.github/workflows/release.yml on the default branch or a v-tag,
-# so do not rename this file without changing the puller's identity at the same time.
+# so do not rename this file without changing the puller's identity at the same time. The last step
+# but one checks one signature against that identity, so a release that the pullers would refuse
+# fails here and is never announced.
+#
+# EVERY ACTION IS PINNED TO A FULL COMMIT, because a tag can be moved. The version each commit was
+# when it was pinned is beside it; tests/test_release_workflow.py fails on an action named by a tag.
 name: release
 
 on:
@@ -26,60 +36,113 @@ on:
 
 permissions:
   contents: write      # create the release and attach the files
-  packages: write      # push images
+  packages: write      # push images and the compose application
   id-token: write      # ask GitHub for the OpenID Connect token that keyless signing uses
 
 env:
   REGISTRY: ghcr.io
-  # Lowercase owner/repo, as the registry requires.
-  IMAGE_BASE: ghcr.io/${{ github.repository }}
 
 jobs:
   release:
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     steps:
-      # Pin each action to a full commit SHA before the first release (a tag can be moved).
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      - uses: sigstore/cosign-installer@v3
-      - uses: docker/login-action@v3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1              # v7.0.1
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1      # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069    # v4.4.1
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab     # v4.1.4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550           # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build, push and sign every image
-        id: build
+      - name: The version, and where the images go
+        id: names
         shell: bash
         run: |
           set -euo pipefail
+          # v1.0.0-rc.1 -> 1.0.0-rc.1. The registry wants the owner and repository in lower case.
+          echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          echo "base=${REGISTRY}/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
+      - name: Build, push and sign every image
+        shell: bash
+        env:
+          VERSION: ${{ steps.names.outputs.version }}
+          IMAGE_BASE: ${{ steps.names.outputs.base }}
+        run: |
+          set -euo pipefail
           images='{}'
-          build_one() {  # name, context, dockerfile
-            local name=$1 context=$2 dockerfile=$3
-            local ref="${IMAGE_BASE,,}/$name"
-            docker buildx build --push --provenance=false \
-              --tag "$ref:${GITHUB_REF_NAME}" --file "$dockerfile" \
+          build_one() {  # name, context, dockerfile, platforms
+            local name=$1 context=$2 dockerfile=$3 platforms=$4
+            local ref="$IMAGE_BASE/$name"
+            docker buildx build --push --provenance=false --platform "$platforms" \
+              --tag "$ref:$VERSION" --file "$dockerfile" \
               --metadata-file "/tmp/$name.json" "$context"
             local digest
             digest=$(jq -r '."containerimage.digest"' "/tmp/$name.json")
+            [[ "$digest" == sha256:* ]] || { echo "no digest for $name" >&2; exit 1; }
             # Sign by digest, never by tag.
             cosign sign --yes "$ref@$digest"
             images=$(jq -c --arg n "$name" --arg r "$ref@$digest" '. + {($n): $r}' <<<"$images")
           }
-          build_one intake   intake  intake/Dockerfile
-          build_one demo     demo    demo/Dockerfile
-          build_one console  console console/Dockerfile
-          build_one tune     .       deploy/tune.Dockerfile
-          build_one postgres deploy  deploy/postgres.Dockerfile
+          # What a consumer includes runs on a laptop as well as a server: both processor kinds.
+          both=linux/amd64,linux/arm64
+          build_one falco         .       deploy/images/falco.Dockerfile         "$both"
+          build_one crowdsec      .       deploy/images/crowdsec.Dockerfile      "$both"
+          build_one wazuh-manager .       deploy/images/wazuh-manager.Dockerfile "$both"
+          build_one wazuh-agent   .       deploy/images/wazuh-agent.Dockerfile   "$both"
+          build_one intake        intake  intake/Dockerfile                      "$both"
+          build_one tune          .       deploy/tune.Dockerfile                 "$both"
+          build_one scan          .       scan/Dockerfile                        "$both"
+          # Server-grade (aegisforge.server.yml) and the demonstration: servers only.
+          build_one console       console console/Dockerfile                     linux/amd64
+          build_one postgres      deploy  deploy/postgres.Dockerfile             linux/amd64
+          build_one demo          demo    demo/Dockerfile                        linux/amd64
           jq -n --arg v "${GITHUB_REF_NAME}" --argjson i "$images" '{version: $v, images: $i}' > aegisforge-release.json
           cat aegisforge-release.json
+
+      - name: Publish and sign the compose application
+        shell: bash
+        env:
+          VERSION: ${{ steps.names.outputs.version }}
+          IMAGE_BASE: ${{ steps.names.outputs.base }}
+        run: |
+          set -euo pipefail
+          # AEGIS_VERSION picks the images just pushed; --resolve-image-digests then writes each one
+          # into the published copy by digest, so a version means exact bytes.
+          export AEGIS_VERSION="$VERSION"
+          docker compose -f deploy/compose/aegisforge.yml publish -y --resolve-image-digests "$IMAGE_BASE/compose:$VERSION"
+          digest=$(docker buildx imagetools inspect "$IMAGE_BASE/compose:$VERSION" --format '{{json .Manifest}}' | jq -r .digest)
+          [[ "$digest" == sha256:* ]] || { echo "no digest for the compose application" >&2; exit 1; }
+          cosign sign --yes "$IMAGE_BASE/compose@$digest"
+          jq -c --arg r "$IMAGE_BASE/compose@$digest" '. + {compose: $r}' aegisforge-release.json > release.tmp
+          mv release.tmp aegisforge-release.json
 
       - name: Sign the release file
         run: cosign sign-blob --yes --bundle aegisforge-release.json.sigstore.json aegisforge-release.json
 
+      - name: Check one signature the way a puller will
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The same identity deploy/install/puller.sh asks for. If this fails, every puller would
+          # refuse this release, so it stops here, before the release is created.
+          identity="^https://github\\.com/${GITHUB_REPOSITORY//./\\.}/\\.github/workflows/release\\.yml@refs/(heads/main|tags/v[0-9].*)\$"
+          cosign verify --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity-regexp "$identity" "$(jq -r .images.intake aegisforge-release.json)" > /dev/null
+          cosign verify --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity-regexp "$identity" "$(jq -r .compose aegisforge-release.json)" > /dev/null
+
       - name: Publish the release
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" --title "${GITHUB_REF_NAME}" --generate-notes \
+          set -euo pipefail
+          # A version with a hyphen (1.0.0-rc.1) is a release candidate: marked so, never "latest".
+          flags=(--title "${GITHUB_REF_NAME}" --generate-notes)
+          [[ "${GITHUB_REF_NAME}" == *-* ]] && flags+=(--prerelease)
+          gh release create "${GITHUB_REF_NAME}" "${flags[@]}" \
             aegisforge-release.json aegisforge-release.json.sigstore.json
