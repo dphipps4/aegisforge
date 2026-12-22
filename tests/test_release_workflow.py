@@ -74,6 +74,9 @@ def test_images_and_the_compose_application_are_signed_by_digest_and_the_version
     assert 'cosign sign --yes "$ref@$digest"' in SCRIPT and 'cosign sign --yes "$IMAGE_BASE/compose@$digest"' in SCRIPT
     assert not re.search(r"cosign sign --yes \S*:\$", SCRIPT), "never signed by tag"
     assert 'echo "version=${GITHUB_REF_NAME#v}"' in SCRIPT and '--tag "$ref:$VERSION"' in SCRIPT
+    # "edge" is the name the compose files fall back to and the pages' commands use, so a release
+    # moves it to the same bytes it has just built: one build, two tags, signed once by digest.
+    assert '--tag "$ref:$VERSION" --tag "$ref:edge" --file' in SCRIPT
     assert 'export AEGIS_VERSION="$VERSION"' in SCRIPT
     assert 'publish -y --resolve-image-digests "$IMAGE_BASE/compose:$VERSION"' in SCRIPT
     assert "cosign sign-blob --yes --bundle aegisforge-release.json.sigstore.json aegisforge-release.json" in SCRIPT

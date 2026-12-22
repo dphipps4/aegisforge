@@ -34,7 +34,7 @@ with its default, and a test keeps this page and that file the same.
 | `AEGIS_TLS_DIR` | `/etc/aegisforge/tls` | The same as a folder. Only the `vault`, `db` and `index` profiles read it. |
 | `AEGIS_CONFIG` | `./aegisforge` | Your own folder of lessons, samples, rule files and hooks. Unset: nothing of yours is added. A relative path is read from the folder of the included file. |
 | `AEGIS_HOST_NAME` | `host` | What this host is called in what a person is told. |
-| `AEGIS_VERSION` | `edge` | The released version the images are pulled at. A release resolves every image to a digest. |
+| `AEGIS_VERSION` | `edge` | The released version the images are pulled at. `edge` is the newest release, candidate or final, and moves with each one: name a version to stay on exact bytes. A release resolves every image to a digest. |
 
 ### The `host` profile
 

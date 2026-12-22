@@ -44,5 +44,10 @@ checked without a registry is also checked by `tests/test_release_workflow.py`: 
 compose files name is built, every Dockerfile it names exists, every action is pinned to a commit,
 the compose application publishes in a dry run.
 
-No image carries the tag `edge`. That name is what the compose files fall back to when
-`AEGIS_VERSION` is not set, and it exists only where a checkout has built it.
+The tag `edge` is what the compose files fall back to when `AEGIS_VERSION` is not set, and what
+the one-line `docker run` commands on the pages name. Every release moves it to the images it has
+just built, so `edge` is always the newest release, candidate or final. The first release to do
+so is the one after `v1.0.0-rc.4`: until that run is green, `edge` exists only where a checkout
+has built it. Check it afterwards without signing in:
+
+    docker pull ghcr.io/dphipps4/aegisforge/tune:edge
