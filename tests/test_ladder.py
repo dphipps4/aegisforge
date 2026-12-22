@@ -121,7 +121,7 @@ def test_a_failed_step_never_stops_the_rest(box):
 
 def test_a_release_timer_that_cannot_be_armed_is_told_at_once(box):
     box.run("trip", fail="systemd-run")
-    assert any('"action":"release_timer_failed"' in c for c in box.calls() if c.startswith("curl"))
+    assert any('"event":"release_timer_failed"' in c for c in box.calls() if c.startswith("curl"))
 
 
 def test_the_token_never_appears_in_a_process_argument(box):
@@ -187,3 +187,52 @@ def test_a_role_name_that_is_not_a_plain_name_is_refused(box):
     result = box.run("trip")
     assert result.returncode == 2
     assert box.calls() == []
+
+
+def test_what_the_ladder_tells_intake_is_what_intake_reads(box):
+    """The ladder and intake are two programs; this feeds one's exact words to the other."""
+    import json
+    import sys
+    sys.path.insert(0, str(SCRIPT.parents[1] / "intake"))
+    from aegis_normalize import ladder_message
+    box.run("trip", 'keys folder "changed" at C:\\x\tand more')      # quotes, a backslash, a tab
+    box.run("release", "--now")
+    bodies = [c.split(" -d ", 1)[1].rsplit(" https://", 1)[0] for c in box.calls() if c.startswith("curl")]
+    events = [ladder_message(json.loads(body)).event for body in bodies]
+    assert events == ["trip", "release"]
+    assert "keys folder 'changed' at C:xand more" in json.loads(bodies[0])["summary"]
+
+
+def test_a_trip_ends_vaults_database_logins_with_its_own_credential_on_standard_input(box):
+    approle = box.tmp / "approle"
+    approle.write_text("role-id-for-tests\nsecret-id-for-tests\n")
+    box.conf.write_text(box.conf.read_text() + f"VAULT_APPROLE_FILE={approle}\nVAULT_LEASE_PREFIX=database/creds\n")
+    assert box.run("trip").returncode == 0
+    call = next(c for c in box.calls() if c.startswith("docker exec -i aegis-vault"))
+    assert "vault lease revoke -prefix" in call and call.endswith("sh database/creds")
+    assert "secret-id-for-tests" not in " ".join(box.calls()), "the credential must never be a process argument"
+    assert "secret-id-for-tests" in box.said()                       # it went in on standard input
+    told = next(c for c in box.calls() if c.startswith("curl") and '"event":"trip"' in c)
+    assert "Vault's database logins are revoked" in told
+
+
+def test_with_no_credential_the_vault_step_is_skipped_and_nothing_is_said_of_it(box):
+    box.conf.write_text(box.conf.read_text() + f"VAULT_APPROLE_FILE={box.tmp / 'absent'}\n")
+    box.run("trip")
+    assert not any("aegis-vault" in c for c in box.calls())
+    assert "Vault" not in next(c for c in box.calls() if c.startswith("curl"))
+
+
+def test_a_vault_that_refuses_is_said_and_the_trip_still_finishes(box):
+    approle = box.tmp / "approle"
+    approle.write_text("r\ns\n")
+    box.conf.write_text(box.conf.read_text() + f"VAULT_APPROLE_FILE={approle}\n")
+    assert box.run("trip", fail="docker").returncode == 0
+    told = next(c for c in box.calls() if c.startswith("curl") and '"event":"trip"' in c)
+    assert "could NOT be revoked" in told and any(c.startswith("systemd-run") for c in box.calls())
+
+
+def test_a_lease_prefix_that_is_not_plain_is_refused(box):
+    box.conf.write_text(box.conf.read_text() + 'VAULT_LEASE_PREFIX=database/creds; rm -rf /\n')
+    result = box.run("status")
+    assert result.returncode == 2 and "not a plain lease prefix" in result.stderr

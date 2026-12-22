@@ -96,3 +96,56 @@ def test_the_probe_address_job_writes_only_when_the_list_changes(tmp_path):
     with pytest.raises(ValueError):                     # an empty download never empties the list
         probes.update(tmp_path, lambda: "<html>blocked</html>\n")
     assert target.read_text() == kept
+
+
+def test_the_wazuh_integration_posts_to_the_compose_service_when_no_address_file_exists(tmp_path, monkeypatch):
+    """Found by `aegis trace` on 2026-12-20: in the one compose application nothing writes the address
+    file, the integration raised on reading it, and every Wazuh alert was dropped on its way to intake."""
+    import json as _json
+    import sys as _sys
+    from pathlib import Path as _Path
+    _sys.path.insert(0, str(_Path(__file__).resolve().parent))
+    from test_intake_fakes import Receiver
+    token = tmp_path / "intake-token"
+    token.write_text("the-token\n")
+    receiver = Receiver(lambda req: (200, {}))
+    try:
+        monkeypatch.setattr(wazuh_integration, "DEFAULT_URL", receiver.url)
+        assert wazuh_integration.post({"rule": {"id": "100901"}}, tmp_path / "absent", token) == "intake answered 200"
+        (tmp_path / "empty").write_text("\n")
+        wazuh_integration.post({"rule": {"id": "2"}}, tmp_path / "empty", token)
+        assert [r["path"] for r in receiver.requests] == ["/v1/wazuh", "/v1/wazuh"]
+        assert _json.loads(receiver.requests[0]["body"]) == {"rule": {"id": "100901"}}
+        # A file that names another place still wins.
+        other = Receiver(lambda req: (200, {}))
+        (tmp_path / "url").write_text(other.url + "/\n")
+        wazuh_integration.post({"rule": {"id": "3"}}, tmp_path / "url", token)
+        assert len(other.requests) == 1 and len(receiver.requests) == 2
+        other.close()
+    finally:
+        receiver.close()
+    assert wazuh_integration.DEFAULT_URL == receiver.url  # restored by monkeypatch after the test
+
+
+def test_the_default_address_is_intakes_service_name_in_the_compose_file():
+    import importlib
+    import yaml
+    from pathlib import Path as _Path
+    fresh = importlib.reload(wazuh_integration)
+    compose = yaml.safe_load((_Path(__file__).resolve().parents[1] / "deploy/compose/aegisforge.yml").read_text())
+    assert fresh.DEFAULT_URL == "http://intake:8480" and "intake" in compose["services"]
+    assert compose["services"]["intake"]["environment"]["AEGIS_INTAKE_PORT"] == "8480"
+
+
+def test_the_integration_takes_an_alert_file_its_own_user_wrote_and_refuses_another_users(tmp_path):
+    """Found by `aegis trace` on 2026-12-20: the manager's daemon runs as the wazuh user and writes its
+    alert files as that user; the integration took only root's, so every alert was refused."""
+    import os as _os
+    import re as _re
+    import pytest as _pytest
+    real = tmp_path / "custom-aegis-1.alert"
+    real.write_text('{"rule": {"id": "100901"}}')
+    pattern = _re.compile(_re.escape(str(tmp_path)) + r"/[\w-]+\.alert")
+    assert wazuh_integration.load_alert(str(real), pattern) == {"rule": {"id": "100901"}}, "its own user's file, with no owner named"
+    with _pytest.raises(ValueError, match="not owned"):
+        wazuh_integration.load_alert(str(real), pattern, owner_uid=_os.geteuid() + 12345)

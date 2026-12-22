@@ -8,7 +8,7 @@ RUN useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin aegi
 COPY requirements.txt /opt/aegisforge/intake/requirements.txt
 RUN pip install --no-cache-dir -r /opt/aegisforge/intake/requirements.txt
 
-COPY aegis_intake.py aegis_db.py aegis_normalize.py aegis_scrub.py /opt/aegisforge/intake/
+COPY aegis_intake.py aegis_db.py aegis_normalize.py aegis_scrub.py aegis_hooks.py aegis_watch.py /opt/aegisforge/intake/
 COPY channels /opt/aegisforge/intake/channels
 
 USER aegis-intake

@@ -85,7 +85,7 @@ def test_wazuh_rules_are_valid_xml_in_the_reserved_range_with_unique_ids():
     xml = render.render_all(seed_lessons())["wazuh/local_rules.xml"]
     rules = list(ET.fromstring(f"<root>{xml}</root>").iter("rule"))
     ids = [int(r.get("id")) for r in rules]
-    assert len(ids) == len(set(ids)) == 25
+    assert len(ids) == len(set(ids)) == 26
     assert all(100900 <= i <= 101999 for i in ids)
 
 

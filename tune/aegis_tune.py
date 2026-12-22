@@ -141,7 +141,8 @@ def run_pipeline(lessons: list[dict], settings: dict | None, installer: install.
         return out
 
     proofs = prove.prove(rendered, lessons, cfg, runner=runner, docker=docker, detectors=detectors,
-                         extra=folder.logtest_pairs() if folder is not None else None)
+                         extra=folder.logtest_pairs() if folder is not None else None,
+                         replays=folder.replays if folder is not None else None)
     out["checks"] += proofs
     failed = [c for c in proofs if c["ok"] is False]
     unrun = [c for c in proofs if c["ok"] is None]
@@ -281,8 +282,9 @@ def prove_folder(argv: list[str]) -> int:
         if check["ok"] is not True:
             print(f"{word:>13}  {check['name']}: {check['detail']}")
     samples = sum(len(l["samples"]) for l in folder.lessons) + len(folder.rule_samples)
+    replays = sum(len(items) for items in folder.replays.values())
     print(f"{'PROVED' if outcome['state'] == 'installed' else 'NOT PROVED'}: {len(folder.lessons)} lessons, "
-          f"{len(folder.rules)} rule files, {samples} samples in {args.folder}"
+          f"{len(folder.rules)} rule files, {samples} samples, {replays} replays in {args.folder}"
           + (f". {outcome['error']}" if outcome["error"] else ""))
     return 0 if outcome["state"] == "installed" else 1
 

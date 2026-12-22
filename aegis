@@ -2,6 +2,7 @@
 # aegis: the AegisForge command. A small dispatcher; each command is a script under deploy/cli/.
 #
 # Works today, with no server:   help  setup  check  render
+# Works where Docker runs it:    report  trace  drill attack  index
 # Arrives with the servers:      everything else listed by `aegis help`. Each prints one honest line
 #                                saying what it will do, and exits 3.
 #
@@ -29,6 +30,12 @@ Works now, with no server:
   check                         are the tools installed, and which versions
   render [--settings FILE] [--out DIR]
                                 write the compose env files and ladder.conf from aegisforge.yaml
+
+Where Docker runs the AegisForge containers:
+  report [--days N]             what was seen, what was stopped and who was told, in plain sentences
+  trace [MARKER]                one harmless canary file, followed from the detector to a person
+  drill attack                  three harmless probes; every detector must answer
+  index up|down                 the search index and its dashboard, up only while someone looks
 
 Arrive with the servers (each prints what it will do and exits 3):
   up                            create the servers and start everything
@@ -72,8 +79,13 @@ case "$command" in
   operators)[ "${1:-}" = add ]     || unknown operators "$@"; shift; planned operators-add.sh "$@" ;;
   ladder)
     case "${1:-}" in release|hold|rotate|failover|window|status) planned ladder.sh "$@" ;; *) unknown ladder "$@" ;; esac ;;
+  report|trace|index) exec python3 "$root/ops/aegis_ops.py" "$command" "$@" ;;
   drill)
-    case "${1:-}" in block|read-only|rotate|recovery) planned drill.sh "$@" ;; *) unknown drill "$@" ;; esac ;;
+    case "${1:-}" in
+      attack) exec python3 "$root/ops/aegis_ops.py" drill attack ;;
+      block|read-only|rotate|recovery) planned drill.sh "$@" ;;
+      *) unknown drill "$@" ;;
+    esac ;;
   vault)    [ "${1:-}" = adopt-role ] || unknown vault "$@"; shift; planned vault-adopt-role.sh "$@" ;;
   product)
     case "${1:-}" in

@@ -195,6 +195,10 @@ def alert_message(alert: Alert):
 
 def ladder_message(payload: dict):
     """The Message for POST /v1/ladder. Raises BadEvent for an event the ladder does not have."""
+    # "action" is what the ladder called this field before it was corrected; a ladder not yet updated
+    # is still heard.
+    if isinstance(payload, dict) and "event" not in payload and "action" in payload:
+        payload = {**payload, "event": payload["action"]}
     if not isinstance(payload, dict) or payload.get("event") not in LADDER_EVENTS:
         raise BadEvent("event must be one of: " + ", ".join(LADDER_EVENTS))
     event = payload["event"]

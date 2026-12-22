@@ -8,6 +8,8 @@ services:
     profiles: !reset []
   falco:
     profiles: !reset []
+  falcosidekick:
+    profiles: !reset []
   rules-init:
     profiles: !reset []
   rules-puller:

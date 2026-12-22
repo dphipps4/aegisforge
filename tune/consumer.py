@@ -5,7 +5,8 @@ their repository; nothing in it is a secret.
                                each with optional samples. Loaded into the tables with origin 'consumer',
                                by slug, so a lesson whose file is removed leaves the tables too.
     samples/*.json             more samples: a list of {lesson, kind: ours|neighbor, line, expect}, or for a
-                               Wazuh rule file of theirs {rule_file, line, expect: {rule, level}}.
+                               Wazuh rule file of theirs {rule_file, line, expect: {rule, level}}, or a
+                               replay that runs a detector for real (tune/replay.py).
     rules/falco/*.yaml         their own Falco rules, macros and lists
     rules/wazuh/*.xml          their own Wazuh rules, ids 102000 to 109999
     rules/crowdsec/scenarios/*.yaml   their own CrowdSec scenarios
@@ -47,6 +48,7 @@ class Folder:
         self.lessons: list[dict] = []
         self.rules: dict[str, str] = {}             # "falco/<name>.yaml" -> text, as the consumer named them
         self.rule_samples: list[dict] = []          # samples for their Wazuh rule files
+        self.replays: dict[str, list[dict]] = {"crowdsec": [], "falco": []}   # see tune/replay.py
         self.hooks: dict[str, list[dict]] = {}
         if not self.root.is_dir():
             self.problems.append(f"{self.root} is not a folder")
@@ -117,6 +119,14 @@ class Folder:
             data = self._load(path)
             for number, item in enumerate(data if isinstance(data, list) else [], 1):
                 label = f"{where}, sample {number}"
+                if isinstance(item, dict) and "replay" in item:
+                    from tune import replay
+                    why = replay.check(item, label)
+                    if why:
+                        self.problems.append(why)
+                    else:
+                        self.replays[item["replay"]].append(item)
+                    continue
                 if isinstance(item, dict) and item.get("rule_file"):
                     expect = item.get("expect") or {}
                     if "line" not in item or "rule" not in expect or "level" not in expect:

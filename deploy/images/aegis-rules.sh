@@ -77,7 +77,11 @@ test_crowdsec() {
   rm -rf "$scratch"
   mkdir -p "$scratch" && cp -a "$crowdsec/." "$scratch/" || return 125
   place_crowdsec "$1/crowdsec" "$scratch"
-  sed -e "s#$crowdsec/#$scratch/#g" -e "s#db_path: .*#db_path: $scratch/test.db#" "$crowdsec/config.yaml" > "$scratch/config.yaml"
+  # The test leaves CrowdSec's central service out (the online_client block). As shipped, "test the
+  # configuration" signs in there, so a refusal or an outage of an outside service failed every
+  # candidate and no lesson could be installed (measured 2026-12-20: it answered 403 for an hour).
+  sed -e "s#$crowdsec/#$scratch/#g" -e "s#db_path: .*#db_path: $scratch/test.db#" \
+      -e '/online_client:/,/credentials_path:/d' "$crowdsec/config.yaml" > "$scratch/config.yaml"
   crowdsec -t -c "$scratch/config.yaml" > "$scratch/out.txt" 2>&1
   rc=$?
   grep -E 'level=fatal' "$scratch/out.txt" || tail -n 3 "$scratch/out.txt"

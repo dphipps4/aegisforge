@@ -9,5 +9,13 @@
   {"rule_file": "product.xml",
    "line": "2026-12-06T00:06:52.911485+00:00 web product[411]: ledger export started by user=svc_export rows=120000",
    "expect": {"rule": "102001", "level": 8},
-   "note": "A bulk export of the ledger is told to a person."}
+   "note": "A bulk export of the ledger is told to a person."},
+  {"replay": "falco", "name": "the export tool run in another container alarms",
+   "container": {"name": "aegis-example-billing", "image": "alpine:3.20"},
+   "command": ["sh", "-c", "printf '#!/bin/sh\\nexit 0\\n' > /tmp/ledger-export && chmod +x /tmp/ledger-export && /tmp/ledger-export"],
+   "expect": {"rule": "Ledger export tool outside its container"}},
+  {"replay": "falco", "name": "ordinary work in that container raises nothing",
+   "container": {"name": "aegis-example-quiet", "image": "alpine:3.20"},
+   "command": ["sh", "-c", "ls / > /dev/null"],
+   "expect": {"quiet": true}}
 ]

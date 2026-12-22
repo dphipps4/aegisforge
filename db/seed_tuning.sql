@@ -29,6 +29,33 @@ SELECT 'falco', t.id, 'neighbor', '{"container.name": "host", "fd.name": "/etc/s
 FROM aegis.falco_tuning t WHERE t.slug = 'security-agent-reads-protected-files'
   AND NOT EXISTS (SELECT 1 FROM aegis.tuning_sample s WHERE s.detector = 'falco' AND s.tuning_id = t.id AND s.kind = 'neighbor' AND s.line = '{"container.name": "host", "fd.name": "/etc/shadow", "proc.name": "cat"}');
 INSERT INTO aegis.falco_tuning (slug, title, kind, match, action, reason, seen_count, seen_period, origin, floor, created_by)
+VALUES ('security-agent-container-reads-protected-files', 'The security agent''s own container reading protected files is normal', 'quiet',
+  '{"container": "aegis-wazuh-agent", "proc_in": ["wazuh-agentd", "wazuh-execd", "wazuh-integratord", "wazuh-logcollector", "wazuh-modulesd", "wazuh-syscheckd"], "rule": "Read sensitive file untrusted"}'::jsonb,
+  '{"do": "quiet"}'::jsonb,
+  'The same accusation as on a host, in the one compose application: there the agent runs in the container aegis-wazuh-agent, which the host lesson does not name, so the product''s own agent told a person each time it hashed the password file. Scoped to that container and those daemons: any other program in it, and the same daemon''s name in any other container, still alarm.',
+  46, 'in 10 hours on one host, found by aegis report on 2026-12-20', 'starter', false, 'starter set')
+ON CONFLICT (slug) DO NOTHING;
+INSERT INTO aegis.tuning_sample (detector, tuning_id, kind, line, expect, note)
+SELECT 'falco', t.id, 'ours', '{"container.name": "aegis-wazuh-agent", "fd.name": "/etc/shadow", "proc.name": "wazuh-modulesd"}',
+  '{"level": 3, "quiet": true}'::jsonb, 'The agent''s configuration assessment reading /etc/shadow.'
+FROM aegis.falco_tuning t WHERE t.slug = 'security-agent-container-reads-protected-files'
+  AND NOT EXISTS (SELECT 1 FROM aegis.tuning_sample s WHERE s.detector = 'falco' AND s.tuning_id = t.id AND s.kind = 'ours' AND s.line = '{"container.name": "aegis-wazuh-agent", "fd.name": "/etc/shadow", "proc.name": "wazuh-modulesd"}');
+INSERT INTO aegis.tuning_sample (detector, tuning_id, kind, line, expect, note)
+SELECT 'falco', t.id, 'ours', '{"container.name": "aegis-wazuh-agent", "fd.name": "/etc/shadow", "proc.name": "wazuh-syscheckd"}',
+  '{"level": 3, "quiet": true}'::jsonb, 'The file integrity monitor hashing /etc/shadow.'
+FROM aegis.falco_tuning t WHERE t.slug = 'security-agent-container-reads-protected-files'
+  AND NOT EXISTS (SELECT 1 FROM aegis.tuning_sample s WHERE s.detector = 'falco' AND s.tuning_id = t.id AND s.kind = 'ours' AND s.line = '{"container.name": "aegis-wazuh-agent", "fd.name": "/etc/shadow", "proc.name": "wazuh-syscheckd"}');
+INSERT INTO aegis.tuning_sample (detector, tuning_id, kind, line, expect, note)
+SELECT 'falco', t.id, 'neighbor', '{"container.name": "web-app", "fd.name": "/etc/shadow", "proc.name": "wazuh-modulesd"}',
+  '{"alarms": true, "level": 0, "rule": "Read sensitive file untrusted"}'::jsonb, 'A container naming its process the same still alarms.'
+FROM aegis.falco_tuning t WHERE t.slug = 'security-agent-container-reads-protected-files'
+  AND NOT EXISTS (SELECT 1 FROM aegis.tuning_sample s WHERE s.detector = 'falco' AND s.tuning_id = t.id AND s.kind = 'neighbor' AND s.line = '{"container.name": "web-app", "fd.name": "/etc/shadow", "proc.name": "wazuh-modulesd"}');
+INSERT INTO aegis.tuning_sample (detector, tuning_id, kind, line, expect, note)
+SELECT 'falco', t.id, 'neighbor', '{"container.name": "aegis-wazuh-agent", "fd.name": "/etc/shadow", "proc.name": "cat"}',
+  '{"alarms": true, "level": 0, "rule": "Read sensitive file untrusted"}'::jsonb, 'Any other program in the agent''s container still alarms.'
+FROM aegis.falco_tuning t WHERE t.slug = 'security-agent-container-reads-protected-files'
+  AND NOT EXISTS (SELECT 1 FROM aegis.tuning_sample s WHERE s.detector = 'falco' AND s.tuning_id = t.id AND s.kind = 'neighbor' AND s.line = '{"container.name": "aegis-wazuh-agent", "fd.name": "/etc/shadow", "proc.name": "cat"}');
+INSERT INTO aegis.falco_tuning (slug, title, kind, match, action, reason, seen_count, seen_period, origin, floor, created_by)
 VALUES ('deploy-wipes-old-settings-file', 'Our deploy wiping its old settings file is normal', 'quiet',
   '{"cmdline": "shred -n 1 -z -u .env", "container": "host", "cwd": "/opt/aegisforge", "parent": "bash", "proc": "shred", "rule": "Remove Bulk Data from Disk", "tty": false, "user": "root"}'::jsonb,
   '{"do": "quiet"}'::jsonb,
@@ -594,6 +621,23 @@ VALUES ('drift-check-found-a-file-no-deploy-explains', 'A deployed file that no 
   'This is what the deploy-churn rules defer to. The drift check hashes every deployed file against the manifest the last deploy recorded; a file that changed, is new or is missing and that no deploy explains pages, at most hourly per path while the drift lasts.',
   NULL, '', 'starter', false, 'starter set')
 ON CONFLICT (slug) DO NOTHING;
+INSERT INTO aegis.wazuh_tuning (slug, title, kind, match, action, reason, seen_count, seen_period, origin, floor, created_by)
+VALUES ('detection-trace-canary', 'A detection trace: someone ran aegis trace, and this is its canary file', 'level',
+  '{"field": "file", "parent_rule": ["554"], "pattern": "/aegis-trace-[A-Za-z0-9._-]+$"}'::jsonb,
+  '{"cooldown": 10, "do": "level", "groups": ["syscheck", "aegis_trace"], "level": 10, "order": 90, "rule_id": 100901}'::jsonb,
+  '`aegis trace` creates one empty file named aegis-trace-<marker> in the watched folder and follows it to a person''s phone. The name is the whole test: nothing else on a server is called that, so this rule tells a person only when somebody asked to be told.',
+  NULL, '', 'starter', false, 'starter set')
+ON CONFLICT (slug) DO NOTHING;
+INSERT INTO aegis.tuning_sample (detector, tuning_id, kind, line, expect, note)
+SELECT 'wazuh', t.id, 'neighbor', '{"agent": "data", "changed_attributes": "", "file": "/host/etc/aegis-trace-check-1", "sid": 554, "size_before": null}',
+  '{"level": 10, "rule": "100901", "via": "syscheck"}'::jsonb, 'The canary a trace leaves.'
+FROM aegis.wazuh_tuning t WHERE t.slug = 'detection-trace-canary'
+  AND NOT EXISTS (SELECT 1 FROM aegis.tuning_sample s WHERE s.detector = 'wazuh' AND s.tuning_id = t.id AND s.kind = 'neighbor' AND s.line = '{"agent": "data", "changed_attributes": "", "file": "/host/etc/aegis-trace-check-1", "sid": 554, "size_before": null}');
+INSERT INTO aegis.tuning_sample (detector, tuning_id, kind, line, expect, note)
+SELECT 'wazuh', t.id, 'neighbor', '{"agent": "data", "changed_attributes": "", "file": "/host/etc/aegis-tracer.conf", "sid": 554, "size_before": null}',
+  '{"level": 5, "rule": "554", "via": "syscheck"}'::jsonb, 'A file that only resembles the canary''s name stays the stock rule.'
+FROM aegis.wazuh_tuning t WHERE t.slug = 'detection-trace-canary'
+  AND NOT EXISTS (SELECT 1 FROM aegis.tuning_sample s WHERE s.detector = 'wazuh' AND s.tuning_id = t.id AND s.kind = 'neighbor' AND s.line = '{"agent": "data", "changed_attributes": "", "file": "/host/etc/aegis-tracer.conf", "sid": 554, "size_before": null}');
 INSERT INTO aegis.wazuh_tuning (slug, title, kind, match, action, reason, seen_count, seen_period, origin, floor, created_by)
 VALUES ('web-host-critical-files-changed', 'A change to SSH trust, a systemd unit or the local binaries on the web server tells a person', 'level',
   '{"field": "file", "parent_rule": ["550", "553", "554"], "pattern": "^/etc/systemd/system|^/root/\\.ssh|^/usr/local/sbin", "server": "web"}'::jsonb,

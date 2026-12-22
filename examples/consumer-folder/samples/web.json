@@ -1,0 +1,8 @@
+[
+  {"replay": "crowdsec", "name": "a burst of failed sign-ins from one address overflows", "type": "nginx", "repeat": 25,
+   "line": "203.0.113.50 - - [20/Dec/2026:10:00:00 +0000] \"POST /login HTTP/1.1\" 401 0 \"-\" \"Mozilla/5.0\"",
+   "expect": {"overflow": "product/login-burst"}},
+  {"replay": "crowdsec", "name": "a minute of status polling raises nothing, because the lesson trusts it", "type": "nginx", "repeat": 80,
+   "line": "198.51.100.7 - - [20/Dec/2026:10:00:00 +0000] \"GET /status/ready HTTP/1.1\" 404 0 \"-\" \"Monitor\"",
+   "expect": {"quiet": true, "whitelisted": true}}
+]

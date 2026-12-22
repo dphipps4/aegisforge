@@ -90,7 +90,8 @@ def test_the_application_breaks_none_of_its_rules():
     ("- /var/run/docker.sock:/host/var/run/docker.sock:ro", "- /var/run/docker.sock:/host/var/run/docker.sock", "falco: mounts the Docker socket writable"),
     ("  intake:\n    profiles: [core]\n", "  intake:\n", "intake: in no profile"),
     ("      - aegis-intake:/var/lib/aegisforge\n", "      - aegis-intake:/var/lib/aegisforge\n      - ../config/crowdsec/profiles.yaml:/x:ro\n", "intake: mounts"),
-    ("    read_only: true\n    cap_drop:", "    build: {context: ../../intake}\n    read_only: true\n    cap_drop:", "intake: has a build section"),
+    ("    container_name: aegis-intake\n    restart: unless-stopped\n    mem_limit: 128m\n    read_only: true\n    cap_drop:",
+     "    container_name: aegis-intake\n    build: {context: ../../intake}\n    read_only: true\n    cap_drop:", "intake: has a build section"),
 ])
 def test_each_rule_fails_when_one_line_breaks_it(old, new, complaint):
     text = APP.read_text()
@@ -193,9 +194,9 @@ def test_no_service_a_consumer_runs_reads_an_env_file():
     # Publishing rewrites an env_file line to a file it does not ship, and the include then fails (measured 2026-12-19).
     text = APP.read_text()
     assert env_file_users(text) == []
-    old = "    read_only: true\n    cap_drop:"
+    old = "    container_name: aegis-intake\n"
     assert text.count(old) == 1
-    assert env_file_users(text.replace(old, "    env_file: *secrets-env\n" + old)) == ["intake"]
+    assert env_file_users(text.replace(old, old + "    env_file: *secrets-env\n")) == ["intake"]
 
 
 def whole(env=None):
