@@ -22,6 +22,12 @@ with its default, and a test keeps this page and that file the same.
 |---|---|---|
 | `AEGIS_BIND` | `127.0.0.1` | Where a port another host must reach is published: loopback on a laptop, that host's private address on a server. Never a public one. |
 | `AEGIS_BIND_ADMIN` | `127.0.0.1` | Where a port for people is published (the manager's API, the console, the dashboard). |
+| `AEGIS_PORT_CROWDSEC` | `8080` | The host port the CrowdSec engine is published on. Change it when your product already uses 8080. |
+| `AEGIS_PORT_INTAKE` | `8480` | The host port intake is published on. |
+| `AEGIS_PORT_WAZUH_EVENTS` | `1514` | The host port agents on other hosts send events to. |
+| `AEGIS_PORT_WAZUH_ENROLL` | `1515` | The host port agents on other hosts enroll at. |
+| `AEGIS_PORT_WAZUH_API` | `55000` | The host port of the manager's API, for people. |
+| `AEGIS_PORT_NTFY` | `8090` | The host port ntfy is published on. |
 | `AEGIS_SECRETS` | `aegis-secrets` | The folder, or named volume, of secret files. Mounted read-only at `/run/aegisforge`. |
 | `AEGIS_SECRETS_ENV` | `/run/aegisforge/aegisforge.env` | An optional file of secret variables, for the console and the dashboard only. |
 | `AEGIS_TLS` | `aegis-tls` | Certificates: a named volume on a laptop, a folder on a server. |

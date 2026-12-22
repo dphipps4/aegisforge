@@ -1,5 +1,6 @@
 """What the one compose application must always say: profiles, pins, limits, loopback, and no Docker socket but Falco's."""
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -84,8 +85,8 @@ def test_the_application_breaks_none_of_its_rules():
 @pytest.mark.parametrize("old, new, complaint", [
     ("image: binwiederhier/ntfy:v2.14.0@sha256:5a051798d14138c3ecb12c038652558ab6a077e1aceeb867c151cbf5fa8451ef", "image: binwiederhier/ntfy:v2.14.0", "ntfy: image binwiederhier/ntfy:v2.14.0 is not pinned"),
     ("    mem_limit: 128m\n    command: serve", "    command: serve", "ntfy: no memory limit"),
-    ('- { host_ip: "${AEGIS_BIND:-127.0.0.1}", published: "8480", target: 8480 }', '- { published: "8480", target: 8480 }', "intake: port 8480 is published on every address"),
-    ('- { host_ip: "${AEGIS_BIND:-127.0.0.1}", published: "8480", target: 8480 }', '- { host_ip: "0.0.0.0", published: "8480", target: 8480 }', "intake: port 8480 is published on 0.0.0.0"),
+    ('- { host_ip: "${AEGIS_BIND:-127.0.0.1}", published: "${AEGIS_PORT_INTAKE:-8480}", target: 8480 }', '- { published: "8480", target: 8480 }', "intake: port 8480 is published on every address"),
+    ('- { host_ip: "${AEGIS_BIND:-127.0.0.1}", published: "${AEGIS_PORT_INTAKE:-8480}", target: 8480 }', '- { host_ip: "0.0.0.0", published: "8480", target: 8480 }', "intake: port 8480 is published on 0.0.0.0"),
     ("      - aegis-intake:/var/lib/aegisforge\n", "      - aegis-intake:/var/lib/aegisforge\n      - /var/run/docker.sock:/var/run/docker.sock:ro\n", "intake: mounts the Docker socket"),
     ("- /var/run/docker.sock:/host/var/run/docker.sock:ro", "- /var/run/docker.sock:/host/var/run/docker.sock", "falco: mounts the Docker socket writable"),
     ("  intake:\n    profiles: [core]\n", "  intake:\n", "intake: in no profile"),
@@ -288,3 +289,24 @@ def test_the_consumers_own_folder_is_mounted_read_only_into_the_tuning_script():
     mount = next(v for v in config()["services"]["tune"]["volumes"] if v["target"] == "/config")
     assert mount["read_only"] is True and mount["source"] == "aegis-config", "unset, it is an empty volume of its own"
     assert not any(v["target"] == "/config" and not v.get("read_only") for s in config()["services"].values() for v in s.get("volumes", []))
+
+
+def test_every_published_port_is_a_setting_with_its_old_default_so_a_product_that_uses_one_can_move_it():
+    # MEASURED 2026-12-20: the first product to include this had its console on 8080, the CrowdSec
+    # engine's port, and its console could not start.
+    text = APP.read_text()
+    ports = re.findall(r'published: "([^"]+)", target: (\d+)', text)
+    assert len(ports) == 6
+    for published, target in ports:
+        assert re.fullmatch(r"\$\{AEGIS_PORT_[A-Z_]+:-" + target + r"\}", published), published
+    assert len({p for p, _ in ports}) == 6
+    env = {"PATH": os.environ["PATH"], "HOME": os.environ.get("HOME", "/"), "AEGIS_PORT_CROWDSEC": "18080"}
+    done = subprocess.run(["docker", "compose", "-f", str(APP), "--profile", "core", "config", "--format", "json"],
+                          capture_output=True, text=True, env=env)
+    if done.returncode == 0:
+        services = json.loads(done.stdout)["services"]
+        assert [p["published"] for p in services["crowdsec"]["ports"]] == ["18080"]
+        assert [p["target"] for p in services["crowdsec"]["ports"]] == [8080]
+        assert [p["published"] for p in services["intake"]["ports"]] == ["8480"]
+    else:
+        assert shutil.which("docker") is None or "Cannot connect" in done.stderr, done.stderr[-400:]
