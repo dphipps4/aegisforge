@@ -1,0 +1,17 @@
+# The status page is polled every minute by our own monitor.
+- detector: crowdsec
+  slug: status-page-polling-is-trusted
+  title: Polling of the status page never earns a ban
+  kind: trust
+  match: {path_prefix: /status/}
+  action: {do: trust}
+  reason: >-
+    Our uptime monitor asks for /status/ every minute. To the web-log scenarios that is a crawler,
+    so without this the monitor bans itself and then reports the site down.
+  samples:
+    - kind: ours
+      line: '203.0.113.10 - - [09/Dec/2026:10:00:00 +0000] "GET /status/ready HTTP/1.1" 200 0 "-" "Monitor"'
+      expect: {quiet: true, trusted: true, level: 3}
+    - kind: neighbor
+      line: '198.51.100.7 - - [09/Dec/2026:10:00:00 +0000] "GET /status-admin/debug HTTP/1.1" 404 0 "-" "curl/8.5.0"'
+      expect: {rule: crowdsecurity/http-probing, level: 0, trusted: false}

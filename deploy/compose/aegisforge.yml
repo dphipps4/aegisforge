@@ -329,6 +329,10 @@ services:
       # The detectors' answers, which it only reads.
       - aegis-verdicts:/verdicts:ro
       - aegis-tune:/var/lib/aegisforge
+      # YOUR OWN FOLDER, read-only: lessons/, rules/, samples/ and hooks.yaml from your repository
+      # (examples/consumer-folder shows one). Set AEGIS_CONFIG to its path. Left unset, this is an
+      # empty volume and nothing of yours is added. Nothing in the folder is a secret.
+      - ${AEGIS_CONFIG:-aegis-config}:/config:ro
     depends_on:
       rules-init:
         condition: service_completed_successfully
@@ -463,6 +467,7 @@ networks:
 volumes:
   aegis-secrets:
   aegis-tls:
+  aegis-config:
   aegis-web-logs:
   aegis-falco-log:
   aegis-rules:

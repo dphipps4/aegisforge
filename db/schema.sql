@@ -69,13 +69,26 @@ BEGIN
         seen_count    integer,                         -- how often it fired before it was quieted
         seen_period   text NOT NULL DEFAULT '',        -- "in 15 days"
         source_alert  uuid REFERENCES aegis.alert (id) ON DELETE SET NULL,
-        origin        text NOT NULL DEFAULT 'console' CHECK (origin IN ('starter', 'console', 'manual')),
+        origin        text NOT NULL DEFAULT 'console' CHECK (origin IN ('starter', 'console', 'manual', 'consumer')),
         floor         boolean NOT NULL DEFAULT false,
         enabled       boolean NOT NULL DEFAULT true,
         created_by    text NOT NULL,
         created_at    timestamptz NOT NULL DEFAULT now(),
         updated_at    timestamptz NOT NULL DEFAULT now()
       )$f$, t);
+  END LOOP;
+END $$;
+
+-- A lesson's origin: the starter set, the console, a hand-written row, or the consumer's own folder
+-- (lessons/*.yaml, kept equal by slug by the tuning script). Tables made before the folder existed
+-- get the wider check here.
+DO $$
+DECLARE t text;
+BEGIN
+  FOREACH t IN ARRAY ARRAY['falco_tuning', 'crowdsec_tuning', 'wazuh_tuning'] LOOP
+    EXECUTE format('ALTER TABLE aegis.%I DROP CONSTRAINT IF EXISTS %I', t, t || '_origin_check');
+    EXECUTE format($f$ALTER TABLE aegis.%I ADD CONSTRAINT %I CHECK (origin IN ('starter', 'console', 'manual', 'consumer'))$f$,
+                   t, t || '_origin_check');
   END LOOP;
 END $$;
 
@@ -92,6 +105,65 @@ CREATE TABLE IF NOT EXISTS tuning_sample (
     created_at  timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS tuning_sample_lesson_idx ON tuning_sample (detector, tuning_id);
+
+-- The consumer's own lessons (the folder's lessons/*.yaml) are made equal in the tables by this one
+-- function, which the tuning script may call and which touches ONLY rows whose origin is 'consumer':
+-- it never writes a floor, never changes a starter, console or manual lesson, and reports a slug that
+-- belongs to one of those as refused. The script itself still has no write on the lesson tables.
+CREATE OR REPLACE FUNCTION sync_consumer_lessons(p_detector text, p_lessons jsonb) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = aegis, pg_temp AS $fn$
+DECLARE
+  tbl text;
+  item jsonb;
+  sample jsonb;
+  ident uuid;
+  found_origin text;
+  written integer := 0;
+  removed integer := 0;
+  refused jsonb := '[]'::jsonb;
+BEGIN
+  IF p_detector NOT IN ('falco', 'crowdsec', 'wazuh') THEN
+    RAISE EXCEPTION 'unknown detector %', p_detector;
+  END IF;
+  tbl := p_detector || '_tuning';
+  FOR ident IN EXECUTE format($q$SELECT id FROM aegis.%I WHERE origin = 'consumer'
+                                 AND slug NOT IN (SELECT x->>'slug' FROM jsonb_array_elements($1) x)$q$, tbl) USING p_lessons LOOP
+    DELETE FROM aegis.tuning_sample WHERE detector = p_detector AND tuning_id = ident;
+    EXECUTE format('DELETE FROM aegis.%I WHERE id = $1', tbl) USING ident;
+    removed := removed + 1;
+  END LOOP;
+  FOR item IN SELECT * FROM jsonb_array_elements(p_lessons) LOOP
+    ident := NULL;
+    found_origin := NULL;
+    EXECUTE format('SELECT id, origin FROM aegis.%I WHERE slug = $1', tbl) INTO ident, found_origin USING item->>'slug';
+    IF ident IS NOT NULL AND found_origin <> 'consumer' THEN
+      refused := refused || to_jsonb(item->>'slug');
+      CONTINUE;
+    END IF;
+    IF ident IS NULL THEN
+      EXECUTE format($q$INSERT INTO aegis.%I (slug, title, kind, match, action, reason, seen_count, seen_period, enabled,
+                                              floor, origin, created_by)
+                        VALUES ($1->>'slug', $1->>'title', $1->>'kind', coalesce($1->'match', '{}'), coalesce($1->'action', '{}'),
+                                $1->>'reason', ($1->>'seen_count')::integer, coalesce($1->>'seen_period', ''),
+                                coalesce(($1->>'enabled')::boolean, true), false, 'consumer', 'consumer folder')
+                        RETURNING id$q$, tbl) INTO ident USING item;
+    ELSE
+      EXECUTE format($q$UPDATE aegis.%I SET title = $1->>'title', kind = $1->>'kind', match = coalesce($1->'match', '{}'),
+                               action = coalesce($1->'action', '{}'), reason = $1->>'reason',
+                               seen_count = ($1->>'seen_count')::integer, seen_period = coalesce($1->>'seen_period', ''),
+                               enabled = coalesce(($1->>'enabled')::boolean, true), floor = false, updated_at = now()
+                        WHERE id = $2$q$, tbl) USING item, ident;
+    END IF;
+    DELETE FROM aegis.tuning_sample WHERE detector = p_detector AND tuning_id = ident;
+    FOR sample IN SELECT * FROM jsonb_array_elements(coalesce(item->'samples', '[]'::jsonb)) LOOP
+      INSERT INTO aegis.tuning_sample (detector, tuning_id, kind, line, expect, note)
+      VALUES (p_detector, ident, sample->>'kind', sample->>'line', coalesce(sample->'expect', '{}'), coalesce(sample->>'note', ''));
+    END LOOP;
+    written := written + 1;
+  END LOOP;
+  RETURN jsonb_build_object('written', written, 'removed', removed, 'refused', refused);
+END $fn$;
+REVOKE ALL ON FUNCTION sync_consumer_lessons(text, jsonb) FROM PUBLIC;
 
 -- One row each time the tuning script is asked to run. The console inserts state 'asked';
 -- the script on the security server picks it up and writes everything else.

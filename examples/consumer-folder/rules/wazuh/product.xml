@@ -1,0 +1,7 @@
+<group name="product,">
+  <rule id="102001" level="8">
+    <program_name>^product$</program_name>
+    <match>ledger export started</match>
+    <description>The product started a bulk export of the ledger.</description>
+  </rule>
+</group>

@@ -1,0 +1,7 @@
+# A rule that is ours alone: the export tool must never run outside its own container.
+- rule: Ledger export tool outside its container
+  desc: The ledger export program started somewhere other than the export container.
+  condition: spawned_process and proc.name = "ledger-export" and container.name != "export"
+  output: The ledger export tool ran outside its container (user=%user.name container=%container.name command=%proc.cmdline)
+  priority: WARNING
+  tags: [product]
