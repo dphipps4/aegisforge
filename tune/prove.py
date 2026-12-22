@@ -104,7 +104,7 @@ def replay_offline(rules_xml: str, sample: dict, settings: dict) -> tuple[str, i
     if via == "syscheck":
         event = json.loads(sample["line"])
         sid, agent, text = str(event["sid"]), event["agent"], ""
-        fields = {"file": render.in_data_dir(event["file"], settings), "changed_attributes": event["changed_attributes"],
+        fields = {"file": event["file"], "changed_attributes": event["changed_attributes"],
                   "size_before": event["size_before"]}
     else:
         sid, agent, text, fields = str(expect.get("sid", 510)), expect["agent"], sample["line"], {}
@@ -331,8 +331,11 @@ def prove_crowdsec_yaml(files: dict[str, str]) -> dict:
         except yaml.YAMLError as error:
             return result("crowdsec.yaml-loads", False, f"{path}: {error}")
         for doc in docs:
-            if "parsers" in path and not (doc.get("name") and doc.get("filter") and doc.get("whitelist", {}).get("expression")):
-                return result("crowdsec.yaml-loads", False, f"{path}: a parser needs a name, a filter and expressions")
+            trusts = doc.get("whitelist") if isinstance(doc.get("whitelist"), dict) else {}
+            if "parsers" in path and not (doc.get("name") and doc.get("filter")
+                                          and (trusts.get("expression") or trusts.get("ip") or trusts.get("cidr"))):
+                return result("crowdsec.yaml-loads", False, f"{path}: a parser needs a name, a filter, and expressions, "
+                                                            "addresses or ranges to trust")
             if path.endswith("profiles.yaml") and not (doc.get("name") and doc.get("decisions")):
                 return result("crowdsec.yaml-loads", False, f"{path}: a profile needs a name and decisions")
             if "notifications" in path and doc.get("type") != "file":
