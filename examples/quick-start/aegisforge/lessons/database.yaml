@@ -1,0 +1,11 @@
+# The first lesson almost every product needs. Measured on the author's laptop: a Postgres container's
+# health check looked its user up in the password file every few seconds, which is 3,043 alarms a day
+# from a thing that is yours and harmless. A lesson is narrow on purpose: that program, in that
+# container. Anything else that reads the file there still alarms, and the sample below proves it.
+- detector: falco
+  slug: our-database-health-check
+  title: Our database container's health check reading the user files is normal
+  kind: quiet
+  match: {rule: Read sensitive file untrusted, container: quick-start-postgres, proc_in: [pg_isready]}
+  action: {do: quiet}
+  reason: pg_isready, the health check, looks up its user every few seconds. Only that program, in that container.

@@ -22,6 +22,9 @@ RUN apt-get update \
 RUN pip install --no-cache-dir "psycopg[binary]==3.2.*" "PyYAML==6.0.*"
 
 COPY tune/ /opt/aegisforge/tune/
+# The tables, the roles and the starter lessons, so a consumer with no checkout can get them:
+#   docker compose --profile tune run --rm tune schema | psql -d aegis
+COPY db/schema.sql db/roles.sql db/seed_tuning.sql /opt/aegisforge/db/
 
 USER aegis-tune
 ENV PYTHONUNBUFFERED=1

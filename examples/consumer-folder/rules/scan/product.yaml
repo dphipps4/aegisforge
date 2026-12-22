@@ -1,0 +1,8 @@
+# A rule of your own for the scanner, in semgrep's format. Only the scanner reads this folder; it is
+# never installed into a detector. This one finds a script that empties the ledger export folder.
+rules:
+  - id: empties-the-ledger-exports
+    languages: [regex]
+    severity: WARNING
+    message: Removes everything in the ledger export folder. The exports are the only copy until the nightly backup.
+    pattern-regex: \brm\s+(-[a-zA-Z]+\s+)+/srv/ledger/exports(/\*)?(\s|$)

@@ -387,9 +387,13 @@ services:
     environment:
       # The detectors whose answer it waits for. A host that runs only Falco says "falco".
       AEGIS_TUNE_DETECTORS: ${AEGIS_TUNE_DETECTORS:-falco,wazuh,crowdsec}
+      # The scanner, asked to read each file before it is installed. It reports and never blocks;
+      # with the scan profile off, the run says the files were not read and installs as before.
+      AEGIS_SCAN_URL: ${AEGIS_SCAN_URL:-http://scan:8490}
     # Its database login is the file tune-db in the secrets folder: one line, a connection string.
     networks:
       - aegis-db
+      - aegis-scan
     volumes:
       - *secrets-mount
       # THE RULE VOLUME. The tuning script writes the whole rendered tree here, exactly as it names
@@ -406,6 +410,35 @@ services:
     depends_on:
       rules-init:
         condition: service_completed_successfully
+
+  # ==== scan: optional, on the host whose scripts it reads ======================================
+  scan:
+    profiles: [scan]
+    # A sealed reader of scripts and rule files: semgrep with AegisForge's own six rules and yours.
+    # It reports and decides nothing. It is asked by the tuning script before an install, and by
+    # `aegis scan PATH`. Sealed means: no secret, no data volume, a read-only disk with one
+    # memory-backed scratch folder, every capability dropped, and a network with no route out, so a
+    # hostile file can do nothing here but be read.
+    image: ${AEGIS_IMAGE_SCAN:-ghcr.io/dphipps4/aegisforge/scan:${AEGIS_VERSION:-edge}}
+    container_name: aegis-scan
+    restart: unless-stopped
+    # MEASURED 2026-12-20 on the author's Mac: 19 MiB at rest, and the peak of one scan is in the
+    # pull request that added this. The engine is started for each file and gone after it.
+    mem_limit: 768m
+    pids_limit: 256
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - aegis-scan
+    volumes:
+      # YOUR OWN RULES for the scanner, read-only: rules/scan/*.yaml in your folder, in semgrep's
+      # format. One its engine cannot load is left out and named; the rest still read.
+      - ${AEGIS_CONFIG:-aegis-config}:/config:ro
 
   # ==== pull: every host that is NOT the core host ===============================================
   rules-puller:
@@ -533,6 +566,10 @@ networks:
   # Where intake and the tuning script reach the Postgres that holds the aegis tables.
   aegis-db:
     name: ${AEGIS_DB_NETWORK:-aegisforge-db}
+  # The scanner's only network. `internal` means Docker gives it no route out: the scanner cannot
+  # reach the internet, and nothing outside this network can reach the scanner.
+  aegis-scan:
+    internal: true
 
 volumes:
   aegis-secrets:
