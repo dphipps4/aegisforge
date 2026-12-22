@@ -1,6 +1,4 @@
-# The release workflow. THE MAINTAINER MOVES THIS FILE to .github/workflows/release.yml: it is his
-# repository's workflow folder and his signature, so it is kept here until he does. docs/releasing.md
-# says what to do and what to check.
+# The release workflow. docs/releasing.md says how a release is made and what to check afterwards.
 #
 # What it does, on a pushed version tag (v1.2.3, or v1.0.0-rc.1 for a release candidate):
 #   1. builds every image of the application and pushes it to GitHub's container registry, tagged

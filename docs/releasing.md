@@ -5,15 +5,10 @@ identity, publishes the compose application with every image resolved to its dig
 the GitHub release. Nothing is signed with a key anyone holds, and nothing is deployed: each
 consumer chooses a version, and each server's puller checks the signatures before it starts anything.
 
-## Once: put the workflow in place
+## Where the workflow is
 
-The workflow is kept at `deploy/release.workflow.example.yml` until the maintainer moves it, because
-it is his repository's workflow folder and his signature:
-
-    git mv deploy/release.workflow.example.yml .github/workflows/release.yml
-
-Its path is its identity. The pullers trust only a signature whose certificate names
-`.github/workflows/release.yml` of this repository, on the default branch or a `v` tag, so the file
+`.github/workflows/release.yml`. Its path is its identity: the pullers trust only a signature whose
+certificate names that file of this repository, on the default branch or a `v` tag, so the file
 keeps that name.
 
 In the repository's settings, under Actions, the workflow's token needs to be allowed to write

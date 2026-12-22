@@ -1,6 +1,6 @@
 """The release workflow, as far as it can be held without a registry.
 
-It has never run: it is an example until the maintainer moves it into place and pushes a tag. What can
+It is in place, and until the first tag is pushed it has never run. What can
 be wrong with it without running it is checked here, each in a way that fails when the file drifts.
 """
 from __future__ import annotations
@@ -14,7 +14,7 @@ import pytest
 import yaml
 
 REPO = Path(__file__).resolve().parents[1]
-PATH = REPO / "deploy" / "release.workflow.example.yml"
+PATH = REPO / ".github" / "workflows" / "release.yml"
 TEXT = PATH.read_text()
 WORKFLOW = yaml.safe_load(TEXT)
 STEPS = WORKFLOW["jobs"]["release"]["steps"]
@@ -114,8 +114,9 @@ def test_the_compose_application_publishes_in_a_dry_run_with_the_flags_the_workf
 
 def test_the_maintainers_page_says_what_he_does_and_that_it_has_never_run():
     page = (REPO / "docs" / "releasing.md").read_text()
-    assert "git mv deploy/release.workflow.example.yml .github/workflows/release.yml" in page
+    assert "`.github/workflows/release.yml`" in page
     assert "git tag v1.0.0-rc.1" in page and "This workflow has never run." in page
     for name, *_ in BUILDS:
         assert f"`{name}`" in page, f"{name} is built and not in the list of packages to make public"
-    assert not (REPO / ".github" / "workflows" / "release.yml").exists(), "the maintainer moves it; a branch does not"
+    # Its path is its identity to the pullers, so it is in exactly one place.
+    assert PATH.is_file() and not (REPO / "deploy" / "release.workflow.example.yml").exists()
