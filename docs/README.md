@@ -30,6 +30,7 @@ Read them in this order the first time. Each is written to be followed cold.
 ## Reference
 
 13. [Configuration](configuration.md): every setting, every secret file, every profile, and its default.
+13a. [Releasing](releasing.md): for the maintainer: the tag, what the workflow signs, what to check.
 14. [Behavior](behavior.md): what the system does in each situation, including when a part of it is down.
 15. [Roadmap](roadmap.md): Hetzner, then AWS, then Kubernetes on AWS, Google Cloud and Azure.
 
