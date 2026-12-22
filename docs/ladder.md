@@ -10,9 +10,10 @@ When something is truly wrong, AegisForge responds in steps, and climbs only as 
 | 4 Fail over | Rebuilds the data server in a second location and moves the product to it. | Asks you first |
 
 > **Where version 1 stands.** Rungs 1 and 2, hold, release and the maintenance window are built
-> and tested: they are one script, `ladder/aegis-ladder`, which runs on the data server. Rungs 3
-> and 4, and the `./aegis ladder` and `./aegis drill` commands, are planned: each command prints
-> one line saying what it will do and exits with code 3.
+> and tested: they are one script, `ladder/aegis-ladder`, which runs on the data server. On the
+> data server, `./aegis ladder status`, `release`, `hold` and `window` run it today. From any
+> other machine they are planned, as are rungs 3 and 4 and the `./aegis drill` commands of the
+> rungs: each prints one line saying what it will do and exits with code 3.
 
 Three promises hold on every rung:
 

@@ -33,6 +33,10 @@ def test_an_unknown_command_exits_2_with_usage_on_standard_error(args):
     assert "unknown command" in result.stderr
 
 
+# The ladder's own four commands are planned only where the ladder is not installed: see the test
+# after this one. A machine running these tests could have it, so they name a path that has none.
+NO_LADDER = {"AEGIS_LADDER_BIN": "/nonexistent/aegis-ladder"}
+
 PLANNED = [
     ["up"], ["agent", "install", "web"], ["servers", "add", "web", "10.0.1.10"], ["operators", "add", "you@example.com"],
     ["ladder", "release"], ["ladder", "hold"], ["ladder", "rotate"], ["ladder", "failover"], ["ladder", "window", "20"], ["ladder", "status"],
@@ -45,10 +49,29 @@ PLANNED = [
 
 @pytest.mark.parametrize("args", PLANNED, ids=lambda a: " ".join(a))
 def test_each_planned_command_prints_one_honest_line_and_exits_3(args):
-    result = aegis(*args)
+    result = aegis(*args, env=NO_LADDER)
     assert result.returncode == 3
     assert result.stdout == "" and len(result.stderr.strip().splitlines()) == 1
     assert "arrives with the servers" in result.stderr and "nothing was changed" in result.stderr
+
+
+def test_on_the_data_server_the_ladder_commands_run_the_installed_ladder(tmp_path):
+    # Where the installer has put the ladder, release, hold, window and status are that program.
+    # Everywhere else (the parametrized test above) they still exit 3.
+    said = tmp_path / "said"
+    ladder = tmp_path / "aegis-ladder"
+    ladder.write_text(f'#!/bin/bash\necho "$*" >> "{said}"\n[ "$1" != window ] || [ "$2" != 999 ] || exit 2\n')
+    ladder.chmod(0o755)
+    env = {"AEGIS_LADDER_BIN": str(ladder)}
+    for args in (["status"], ["release"], ["hold"], ["window", "20"], ["window", "--close"]):
+        assert aegis("ladder", *args, env=env).returncode == 0, args
+    assert said.read_text().splitlines() == ["status", "release", "hold", "window 20", "window --close"]
+    assert aegis("ladder", "window", "999", env=env).returncode == 2          # the ladder's own refusal comes back
+    assert aegis("ladder", "window", env=env).returncode == 2                 # bad usage never reaches it
+    assert aegis("ladder", "release", "--auto", env=env).returncode == 2      # the timer's word is not a person's
+    for rung in ("rotate", "failover"):                                       # rungs 3 and 4 are not built anywhere
+        assert aegis("ladder", rung, env=env).returncode == 3
+    assert said.read_text().count("\n") == 6
 
 
 def test_every_planned_command_is_listed_in_help():

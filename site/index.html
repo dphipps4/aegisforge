@@ -148,19 +148,16 @@
     <!-- Set up -->
     <div class="stage" data-scene="setup" hidden>
       <div class="side">
-        <h3>Three servers. Three commands.</h3>
-        <p>Your own servers gain three small agents. Everything else arrives on one new security server. Sign in with Google; there are no passwords to keep.</p>
+        <h3>One laptop. Five commands.</h3>
+        <p>Try all three detectors today, in Docker, beside a stand-in product. Adding them to your own product is one <code>include:</code> line. The three-server installation, with Google sign-in, is being built.</p>
       </div>
       <div class="pane term">
-        <pre data-step><b>$</b> git clone https://github.com/dphipps4/aegisforge &amp;&amp; cd aegisforge</pre>
-        <pre data-step><b>$</b> ./aegis setup        <em># asks six questions, writes nothing secret to disk</em></pre>
-        <pre data-step><b>$</b> ./aegis up           <em># builds the servers and turns the watch on</em></pre>
-        <pre class="out" data-step>network and firewalls ........ ready
-web · data · security ........ ready
-sign-in with Google .......... ready
-three detectors, tuned ....... ready
-alert channels ............... tested
-<strong>Watching. Open the console to see it.</strong></pre>
+        <pre data-step><b>$</b> git clone https://github.com/dphipps4/aegisforge &amp;&amp; cd aegisforge/examples/quick-start</pre>
+        <pre data-step><b>$</b> docker compose run --rm setup        <em># secrets and tables, once</em></pre>
+        <pre data-step><b>$</b> docker compose --profile host --profile edge --profile core up -d --build</pre>
+        <pre data-step><b>$</b> docker compose --profile tune run --rm tune        <em># proves the lessons, then installs them</em></pre>
+        <pre data-step><b>$</b> ../../aegis drill attack        <em># three harmless probes</em></pre>
+        <pre class="out" data-step><strong>PASSED: every detector answered.</strong></pre>
       </div>
     </div>
   </div>
@@ -284,13 +281,12 @@ alert channels ............... tested
 <!-- ─────────────────────────────── install ─────────────────────────────── -->
 <section class="band" id="install">
   <p class="eyebrow">Get started</p>
-  <h2>Run it on your own servers.</h2>
+  <h2>Run it beside your own product.</h2>
   <ol class="steps">
-    <li><em>1</em><div><h4>Read what it will do</h4><p>The guide explains every server, every port and every credential before you create anything.</p><a class="link" href="https://github.com/dphipps4/aegisforge/blob/master/docs/quick-start.md">Quick start →</a></div></li>
-    <li><em>2</em><div><h4>Set up sign-in</h4><p>Ten minutes in Google Cloud, every click listed. After that nobody types a password again.</p><a class="link" href="https://github.com/dphipps4/aegisforge/blob/master/docs/google-sign-in.md">Sign-in guide →</a></div></li>
-    <li><em>3</em><div><h4>Bring it up</h4><p>Three commands build the servers, turn on the watch and test every alert channel.</p><a class="link" href="https://github.com/dphipps4/aegisforge">Get the code →</a></div></li>
+    <li><em>1</em><div><h4>Try it on a laptop</h4><p>Five commands start the three detectors beside a stand-in product, and a drill proves each one answers.</p><a class="link" href="https://github.com/dphipps4/aegisforge/blob/master/docs/quick-start.md">Quick start →</a></div></li>
+    <li><em>2</em><div><h4>Add it to your product</h4><p>One compose file beside your own, one folder of lessons, a few secret files. Your product's own files do not change.</p><a class="link" href="https://github.com/dphipps4/aegisforge/blob/master/docs/add-to-your-product.md">The guide →</a></div></li>
+    <li><em>3</em><div><h4>See what is built</h4><p>The detectors, the tuning and the alert channels work today. The three-server installation and Google sign-in are being built.</p><a class="link" href="https://github.com/dphipps4/aegisforge/blob/master/docs/README.md#where-version-1-stands">Where version 1 stands →</a></div></li>
   </ol>
-  <p class="already">Already have a product on Postgres? <a class="link" href="https://github.com/dphipps4/aegisforge/blob/master/docs/add-to-your-product.md">Add AegisForge beside it →</a></p>
 </section>
 
 <!-- ─────────────────────────────── roadmap ─────────────────────────────── -->
@@ -316,7 +312,7 @@ alert channels ............... tested
     <details><summary>Will it take my site down by mistake?</summary><p>The automatic rungs never do. Block cuts attack paths while your site and database keep running, and Read-only keeps serving customers while saving waits. Both release themselves within 30 minutes. The rungs that restart or move things ask a person first.</p></details>
     <details><summary>What if it is wrong about an alert?</summary><p>Press "This is normal" and give the reason. It is proved against the attack that looks most like it before anything changes, so quieting your own work cannot quiet an attacker.</p></details>
     <details><summary>Which engines does it use? Did you write them?</summary><p>Wazuh, Falco and CrowdSec. We wrote none of them. They are mature and widely used; what was missing was the wiring, the tuning and a response. That part is AegisForge.</p></details>
-    <details><summary>Can I add it to a product I already run?</summary><p>Yes. Your servers gain three agents and your Postgres gains a few roles. Everything else arrives on one new server. There is a guide for exactly this.</p></details>
+    <details><summary>Can I add it to a product I already run?</summary><p>Yes. You add one compose file beside your own, and your Postgres gains one database and a few roles. Your product's own files do not change. There is a guide for exactly this.</p></details>
     <details><summary>How do I report a bug or a flaw?</summary><p>Bugs go in GitHub Issues. Security flaws go through GitHub's private reporting, never a public issue.</p></details>
   </div>
 </section>

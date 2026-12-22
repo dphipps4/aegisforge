@@ -32,11 +32,29 @@ volume. The engine, on the core host, also reads that host's own sign-in log, an
 through its local API.
 
 **What it does.** It decides a ban: 4 hours for a first offense, 24 hours for a second, a week
-after that. A ban is enforced by a bouncer, which is a small program beside the firewall. The
-compose application does not include one. On a server, `deploy/install/agent.sh` installs the
-firewall bouncer, and on a web server it also installs a unit that makes bans reach the website:
-a site served from a container does not pass the firewall chain the bouncer writes to, so without
-that unit a banned address would be blocked from SSH and still get every page.
+after that. A ban is enforced by a bouncer, which is a small program beside the firewall. Without
+one, a ban is recorded and told, and stops nobody.
+
+The bouncer is the `ban` profile of the compose application. It is never on by default, because
+it is the one service that changes the host: start it on every Linux host that should refuse a
+banned address.
+
+```sh
+docker compose --profile ban up -d
+```
+
+It needs one secret file, `crowdsec-bouncer-key`: a random value of letters and digits, the same
+file on every host. The engine registers the bouncer from it, and the bouncer asks the engine for
+its decisions with it every ten seconds. `AEGIS_BAN_LAPI_URL` names the engine as the host reaches
+it. The bouncer keeps the bans in two firewall tables of its own, `crowdsec` and `crowdsec6`, on
+the way in to the host and on the way to every port a container publishes, so a banned address
+gets neither SSH nor a page of your website. It touches no other table and removes its own when
+it stops. Measured on 2026-12-22: a ban reached both chains within ten seconds, and the bouncer
+used 7 MiB of memory.
+
+On Docker Desktop the bouncer's "host" is Docker's own virtual machine, not your computer, so the
+profile is for Linux hosts. A server set up by the older installer, `deploy/install/agent.sh`,
+already has a bouncer installed as a package: do not run both on one host.
 
 **Who is told.** Nobody, for an ordinary ban: the work is already done. Each ban is recorded as
 **blocked**. Thirty bans in ten minutes, or any ban for attacking SSH, does tell you.

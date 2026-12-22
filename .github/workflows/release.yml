@@ -89,6 +89,7 @@ jobs:
           both=linux/amd64,linux/arm64
           build_one falco         .       deploy/images/falco.Dockerfile         "$both"
           build_one crowdsec      .       deploy/images/crowdsec.Dockerfile      "$both"
+          build_one bouncer       .       deploy/images/bouncer.Dockerfile       "$both"
           build_one wazuh-manager .       deploy/images/wazuh-manager.Dockerfile "$both"
           build_one wazuh-agent   .       deploy/images/wazuh-agent.Dockerfile   "$both"
           build_one intake        intake  intake/Dockerfile                      "$both"

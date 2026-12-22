@@ -65,6 +65,12 @@ with its default, and a test keeps this page and that file the same.
 | `AEGIS_INDEXER_URL` | (empty) | Empty: no index. With the `index` profile, the indexer's address. |
 | `AEGIS_DB_NETWORK` | `aegisforge-db` | The name of the Docker network on which intake and the tuning script reach your Postgres. Add it to your Postgres container. |
 
+### The `ban` profile, on every Linux host that should refuse a banned address
+
+| Variable | Default | What it is |
+|---|---|---|
+| `AEGIS_BAN_LAPI_URL` | `http://127.0.0.1:8080` | The CrowdSec engine as this host reaches it: its published port on the core host, the core host's private address on port 8080 on any other host. |
+
 ### The `tune` profile
 
 | Variable | Default | What it is |
@@ -122,6 +128,7 @@ with its default, and a test keeps this page and that file the same.
 |---|---|---|
 | `AEGIS_IMAGE_FALCO` | (empty) | The image to use for that service. |
 | `AEGIS_IMAGE_CROWDSEC` | (empty) | The image to use for that service. |
+| `AEGIS_IMAGE_BOUNCER` | (empty) | The image to use for that service. |
 | `AEGIS_IMAGE_WAZUH_MANAGER` | (empty) | The image to use for that service. |
 | `AEGIS_IMAGE_WAZUH_AGENT` | (empty) | The image to use for that service. |
 | `AEGIS_IMAGE_INTAKE` | (empty) | The image to use for that service. |
@@ -139,6 +146,7 @@ with its default, and a test keeps this page and that file the same.
 | `core` | the Wazuh manager, the CrowdSec engine, alert intake | one host |
 | `tune` | the tuning script, run when asked and never resident | the core host |
 | `pull` | the puller of signed rules | every host that is not the core host |
+| `ban` | CrowdSec's firewall bouncer, which makes the host's firewall refuse a banned address | every Linux host that should enforce bans. Never on by default: it changes the host's firewall |
 | `scan` | [the scanner](scan.md) | optional |
 | `watch` | the watches on Vault and on drift | optional |
 | `ntfy` | phone push | optional; leave it out when you have ntfy already |
@@ -162,6 +170,7 @@ file is missing starts anyway and says what it lacks.
 | `intake-token` | the token every sender of alerts presents | intake, the Wazuh manager's alert hook, Falco's forwarder, the watches |
 | `wazuh-enroll-password` | what an agent joins the manager with | the Wazuh manager and agents |
 | `crowdsec-agent-password` | what an edge agent signs in to the engine with | the CrowdSec engine and agents |
+| `crowdsec-bouncer-key` | what a bouncer asks the engine for its bans with: letters, digits and `+ / = _ -` | the CrowdSec engine; the bouncer of the `ban` profile |
 | `rules-token` | the token a pulling host presents | intake; the puller |
 | `rules-signing-key`, `rules-signing-key.pub` | an OpenSSH key pair (`ssh-keygen -t ed25519`). The private half only on the core host | the tuning script; the puller |
 | `hook-secret` | what your product checks a hook's signature with | intake |

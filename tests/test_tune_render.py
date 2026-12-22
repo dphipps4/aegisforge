@@ -116,6 +116,25 @@ def test_the_active_response_is_bound_to_the_floors_and_only_them():
     assert "100920" not in render.render_all(rows)["wazuh/ossec_fragment.xml"]
 
 
+def test_the_fragment_and_the_managers_own_settings_declare_the_same_active_response():
+    # Nothing loads the fragment: the manager reads deploy/config/wazuh/ossec.conf, baked into its
+    # image. So the two must agree, and the executable must be the one the installer really puts
+    # on the data server, or a floor rule would fire and trip nothing.
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+
+    def declared(xml: str) -> tuple:
+        tree = ET.fromstring(f"<root>{xml}</root>")
+        command = next(c for c in tree.iter("command") if c.findtext("name") == "aegis-ladder")
+        response = next(a for a in tree.iter("active-response") if a.findtext("command") == "aegis-ladder")
+        return (command.findtext("executable"), command.findtext("timeout_allowed"),
+                response.findtext("location"), response.findtext("rules_id"))
+
+    fragment = declared(render.render_all(seed_lessons())["wazuh/ossec_fragment.xml"])
+    assert fragment == declared((root / "deploy/config/wazuh/ossec.conf").read_text())
+    assert f"/var/ossec/active-response/bin/{fragment[0]} " in (root / "deploy/install/agent.remote.sh").read_text()
+
+
 def test_roles_become_host_names_only_through_the_settings():
     settings = {"hosts": {"data": "db-1", "web": "site-1"}}
     xml = render.render_all(seed_lessons(), settings)["wazuh/local_rules.xml"]
