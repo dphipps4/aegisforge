@@ -257,10 +257,7 @@ def test_the_documents_point_only_at_files_that_exist():
     for page in PAGES + ["README.md"]:
         text = (DOCS / page).read_text()
         for target in re.findall(r"\]\(([a-z0-9-]+\.md)\)", text):
-            if (DOCS / target).is_file():
-                continue
-            # Pages the index has always promised and that are not written yet are named, so one more is a failure.
-            assert target in ("vault.md", "detectors.md", "recovery.md"), f"{page} links to {target}, which does not exist"
+            assert (DOCS / target).is_file(), f"{page} links to {target}, which does not exist"
         for path in re.findall(r"`((?:examples|scan|deploy|tests|db)/[A-Za-z0-9_./-]+)`", text):
             assert (ROOT / path).exists(), f"{page} names {path}, which does not exist"
 

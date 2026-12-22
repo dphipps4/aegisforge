@@ -9,7 +9,8 @@ It holds for three reasons, in this order. None of them is a list of trusted add
 
 A release is published by GitHub Actions and signed with the workflow's own identity. Each server
 runs a small **puller**. Once a minute it reads which image versions are wanted, checks each
-signature names this repository's release workflow, and only then installs.
+signature names this repository's release workflow, and only then installs. The workflow is
+`.github/workflows/release.yml`; the puller is `deploy/install/puller.sh`.
 
 So from a detector's point of view, a release is one known local program doing a known set of
 things. There is no inbound connection to mistake for an attack, no deploy key to steal, and no
@@ -47,8 +48,9 @@ The neighbor example caught it. That is why every lesson has one.
 
     ./aegis drill quiet-builds
 
-This runs ten releases in a row against your servers and then a staged attack, and it fails in
-either direction:
+This drill is planned: today the command prints one line saying what it will do and exits with
+code 3. When it lands, it runs ten releases in a row against your servers and then a staged
+attack, and it fails in either direction:
 
 | It fails if | Because |
 |---|---|

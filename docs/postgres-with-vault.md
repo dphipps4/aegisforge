@@ -2,7 +2,7 @@
 
 Nobody knows a database password in AegisForge, including you. Vault sets each one, hands it to
 the one service that needs it, and replaces it on a schedule. This page explains the arrangement
-and the two group roles that make the Read-only rung possible.
+and the two group roles that make the Read-only rung possible. For Vault itself, see [Vault](vault.md).
 
 ## The rule
 

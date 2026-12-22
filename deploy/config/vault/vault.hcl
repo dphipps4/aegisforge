@@ -19,8 +19,8 @@ listener "tcp" {
 disable_mlock = true
 ui            = true
 
-# The address other servers and the Google sign-in callback use. Set by `aegis render` from your
-# settings; this is the documented default.
+# The address other servers and the Google sign-in callback use. This is the documented default
+# (network.security in your settings). If you chose another address, change it here to match.
 api_addr = "https://10.0.1.30:8200"
 
 # THE UNSEAL KEY IS NOT HERE AND IS NEVER ON THIS SERVER'S DISK. On Hetzner there is no key service

@@ -66,7 +66,8 @@ each cloud is the part that differs between providers: workload identity, where 
 
 Other Kubernetes homes, DigitalOcean among them, are not planned for now.
 
-**Tell us which you need.** Open an issue with the label `destination`. Requests decide the order.
+**Tell us which you need.** [Open an issue](https://github.com/dphipps4/aegisforge/issues/new/choose)
+and choose **Request a destination**. Requests decide the order.
 
 ## Beyond the destinations
 
