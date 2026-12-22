@@ -24,7 +24,7 @@ What AegisForge does in each situation, stated plainly, so nothing it does is a 
 | A lesson would quiet its own neighbor | Nothing is installed. The console names the example that failed. |
 | A lesson matches a network address | Refused in the page and again on the server |
 | You try to switch off a floor | Refused everywhere, including the Advanced tables |
-| The install reaches two servers and fails on the third | The third keeps its previous files, and you are told: half-applied tuning is itself a finding |
+| A host pulls rules whose signature or checksum is wrong | It refuses them whole and keeps the rules it has, and you are told: half-applied tuning is itself a finding |
 | The database is read-only or down | Lessons cannot be changed until it is back. Every detector keeps running on its last files. Detection never waits for the database. |
 
 ## An incident

@@ -15,7 +15,7 @@ administration network's name (shown in the Tailscale admin screen under **DNS**
 |---|---|
 | The console | `https://console.example.com` |
 | The Wazuh dashboard | `https://security.tail1234.ts.net` |
-| The Vault screen | `https://security.tail1234.ts.net:8201` |
+| The Vault screen | `https://security.tail1234.ts.net:8200` |
 
 Google refuses a redirect to a bare host name or to a numeric address, so each of these must be a
 full name. That is why the dashboard and Vault use the administration network's own names.
@@ -44,7 +44,7 @@ application type **Web application**. Leave "Authorized JavaScript origins" empt
 
 | Name | Authorized redirect URIs (exactly, no trailing slash) |
 |---|---|
-| `aegisforge-vault` | `http://localhost:8250/oidc/callback` and `https://security.tail1234.ts.net:8201/ui/vault/auth/oidc/oidc/callback` |
+| `aegisforge-vault` | `http://localhost:8250/oidc/callback` and `https://security.tail1234.ts.net:8200/ui/vault/auth/oidc/oidc/callback` |
 | `aegisforge-wazuh` | `https://security.tail1234.ts.net/auth/openid/login` |
 | `aegisforge-console` | `https://console.example.com/auth/callback` |
 
@@ -56,14 +56,24 @@ the next step.
 
 ## Step 4: hand them to AegisForge
 
+    ./aegis setup
+
+Its fourth question asks for each client's ID and secret, one at a time. It never echoes a secret.
+The answers are kept in an encrypted file on your own machine.
+
+Once the servers are up, connect the three clients:
+
     ./aegis setup sign-in
 
-It asks for each client's ID and secret, one at a time, and for the addresses that may sign in.
-It never echoes a secret and never writes one to a file on a server. They go into Vault.
+This puts each secret into Vault and never writes one to a file on a server's disk.
 
 Then list who may enter:
 
     ./aegis operators add you@example.com
+
+`setup sign-in` and `operators add` are planned: today each prints one line saying what it will do
+and exits with code 3. Until then, add a row to `aegis.operator` with SQL, as
+[`console/README.md`](../console/README.md) describes.
 
 ## What is checked at each sign-in
 

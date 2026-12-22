@@ -14,7 +14,7 @@ REPO = Path(__file__).resolve().parents[1]
 COMPOSE = REPO / "deploy" / "compose"
 APP = COMPOSE / "aegisforge.yml"
 ENV = COMPOSE / "aegisforge.example.env"
-PROFILES = ("host", "edge", "core", "tune", "ntfy", "pull")
+PROFILES = ("host", "edge", "core", "tune", "ntfy", "pull", "ban")
 SERVER = COMPOSE / "aegisforge.server.yml"
 SERVER_PROFILES = ("vault", "db", "console", "index")
 # The sets the documents name: each profile alone, a laptop, a laptop with its extras, everything.
@@ -310,3 +310,95 @@ def test_every_published_port_is_a_setting_with_its_old_default_so_a_product_tha
         assert [p["published"] for p in services["intake"]["ports"]] == ["8480"]
     else:
         assert shutil.which("docker") is None or "Cannot connect" in done.stderr, done.stderr[-400:]
+
+
+# ---- the ban profile: the one service that changes the host ---------------------------------
+BOUNCER_START = REPO / "deploy" / "images" / "bouncer-start.sh"
+
+
+@needs_docker
+def test_the_bouncer_is_in_a_profile_of_its_own_with_the_hosts_network_and_one_capability():
+    services = config()["services"]
+    bouncer = services["bouncer"]
+    assert bouncer["profiles"] == ["ban"], "it changes the host's firewall, so it never starts unasked"
+    assert bouncer["network_mode"] == "host" and not bouncer.get("ports")
+    assert bouncer["cap_drop"] == ["ALL"] and bouncer["cap_add"] == ["NET_ADMIN"]
+    assert bouncer["read_only"] is True and not bouncer.get("privileged")
+    assert "no-new-privileges:true" in bouncer["security_opt"]
+    # Its key is a file in the secrets folder: nothing in its environment is one.
+    assert set(bouncer["environment"]) == {"AEGIS_BAN_LAPI_URL"}
+    assert [v["target"] for v in bouncer["volumes"]] == ["/run/aegisforge"] and bouncer["volumes"][0]["read_only"]
+    # Nothing else in the application is on the host's network or may edit the firewall.
+    for name, service in services.items():
+        if name != "bouncer":
+            assert service.get("network_mode") != "host" or name in {"falco", "wazuh-agent"}, name
+            assert "NET_ADMIN" not in service.get("cap_add", []), name
+
+
+def test_the_bouncer_is_the_pinned_program_held_to_its_releases_checksums():
+    text = (REPO / "deploy" / "images" / "bouncer.Dockerfile").read_text()
+    adds = re.findall(r"ADD --checksum=sha256:([0-9a-f]{64}) \\\n\s+(\S+) ", text)
+    assert len(adds) == 2 and len({checksum for checksum, _ in adds}) == 2
+    for _checksum, url in adds:
+        assert re.fullmatch(r"https://github\.com/crowdsecurity/cs-firewall-bouncer/releases/download/v\d+\.\d+\.\d+/"
+                            r"crowdsec-firewall-bouncer-linux-(amd64|arm64)\.tgz", url), url
+    assert "curl" not in text and "wget" not in text, "what is fetched is fetched by ADD, against a checksum"
+
+
+def start_bouncer(tmp_path, key, url="http://127.0.0.1:8080"):
+    secrets = tmp_path / "secrets"
+    secrets.mkdir(exist_ok=True)
+    if key is not None:
+        (secrets / "crowdsec-bouncer-key").write_text(key)
+    conf = tmp_path / "bouncer.yaml"
+    env = {"PATH": os.environ["PATH"], "AEGIS_SECRETS_DIR": str(secrets), "AEGIS_BAN_CONF": str(conf),
+           "AEGIS_BAN_LAPI_URL": url, "AEGIS_BAN_WRITE_ONLY": "1", "AEGIS_BAN_WAIT_SECONDS": "1"}
+    return subprocess.run(["sh", str(BOUNCER_START)], capture_output=True, text=True, env=env, timeout=20), conf
+
+
+def test_the_bouncers_settings_hold_its_key_only_in_a_file_no_one_else_can_read(tmp_path):
+    import yaml
+    done, conf = start_bouncer(tmp_path, "abcDEF123+/=_-\n", "http://10.0.1.30:8080")
+    assert done.returncode == 0, done.stderr
+    assert "abcDEF123" not in done.stdout + done.stderr
+    assert oct(conf.stat().st_mode & 0o777) == "0o600"
+    settings = yaml.safe_load(conf.read_text())
+    assert settings["api_key"] == "abcDEF123+/=_-" and settings["api_url"] == "http://10.0.1.30:8080/"
+    assert settings["mode"] == "nftables" and settings["nftables_hooks"] == ["input", "forward"]
+    assert settings["deny_action"] == "DROP" and settings["supported_decisions_types"] == ["ban"]
+    assert settings["log_mode"] == "stdout", "the root file system is read-only: it has no log file to write"
+
+
+@pytest.mark.parametrize("key, url, complaint", [
+    ("abc\nlog_level: debug\n", "http://127.0.0.1:8080", "must hold letters"),
+    ("abc def", "http://127.0.0.1:8080", "must hold letters"),
+    ("abc", "ftp://127.0.0.1:8080", "must start with http"),
+    ("abc", "http://127.0.0.1:8080/ #x", "holds a character"),
+])
+def test_the_bouncer_refuses_a_key_or_an_address_that_would_change_its_settings(tmp_path, key, url, complaint):
+    done, conf = start_bouncer(tmp_path, key, url)
+    assert done.returncode == 1 and complaint in done.stderr and not conf.exists()
+
+
+def test_the_bouncer_waits_for_its_key_and_says_so_once(tmp_path):
+    secrets = tmp_path / "secrets"
+    secrets.mkdir()
+    env = {"PATH": os.environ["PATH"], "AEGIS_SECRETS_DIR": str(secrets), "AEGIS_BAN_CONF": str(tmp_path / "c"),
+           "AEGIS_BAN_WRITE_ONLY": "1", "AEGIS_BAN_WAIT_SECONDS": "1"}
+    waiting = subprocess.Popen(["sh", str(BOUNCER_START)], stderr=subprocess.PIPE, text=True, env=env)
+    try:
+        import time
+        time.sleep(2.5)
+        assert waiting.poll() is None, "it must wait, not fail and restart for ever"
+        (secrets / "crowdsec-bouncer-key").write_text("abc123\n")
+        assert waiting.wait(timeout=10) == 0
+        assert waiting.stderr.read().count("waiting for it") == 1
+    finally:
+        if waiting.poll() is None:
+            waiting.kill()
+
+
+def test_the_engine_registers_the_bouncer_from_the_same_file_the_bouncer_reads():
+    engine = (REPO / "deploy" / "images" / "crowdsec-start.sh").read_text()
+    assert 'key_file="$secrets/crowdsec-bouncer-key"' in engine and "cscli bouncers add aegis-ban -k" in engine
+    assert 'key_file="$secrets/crowdsec-bouncer-key"' in BOUNCER_START.read_text()

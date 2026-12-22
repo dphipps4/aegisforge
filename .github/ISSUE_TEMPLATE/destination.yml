@@ -1,0 +1,15 @@
+name: Request a destination
+description: Ask for AegisForge on a cloud or a platform it does not run on yet
+labels: [destination]
+body:
+  - type: input
+    id: where
+    attributes: {label: Where you need it, description: "For example: AWS on EC2, Kubernetes on Google Cloud."}
+    validations: {required: true}
+  - type: textarea
+    id: what
+    attributes: {label: What you run there, description: "How many servers or nodes, which database, and how you deploy."}
+    validations: {required: true}
+  - type: textarea
+    id: why
+    attributes: {label: Anything that would stop you using it, description: "A key service, a network rule, a compliance need."}

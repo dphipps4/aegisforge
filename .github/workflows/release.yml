@@ -2,7 +2,10 @@
 #
 # What it does, on a pushed version tag (v1.2.3, or v1.0.0-rc.1 for a release candidate):
 #   1. builds every image of the application and pushes it to GitHub's container registry, tagged
-#      with the version without its "v" (1.2.3) and named by DIGEST from then on;
+#      with the version without its "v" (1.2.3) and named by DIGEST from then on. The same bytes
+#      also get the tag "edge", which therefore always names the newest release, candidate or
+#      final: it is what the compose files fall back to when AEGIS_VERSION is not set, and what the
+#      pages' one-line commands name;
 #   2. SIGNS each image with this workflow's own OpenID Connect identity (keyless: no signing key
 #      exists anywhere to be stolen);
 #   3. PUBLISHES THE COMPOSE APPLICATION, deploy/compose/aegisforge.yml, as
@@ -76,7 +79,7 @@ jobs:
             local name=$1 context=$2 dockerfile=$3 platforms=$4
             local ref="$IMAGE_BASE/$name"
             docker buildx build --push --provenance=false --platform "$platforms" \
-              --tag "$ref:$VERSION" --file "$dockerfile" \
+              --tag "$ref:$VERSION" --tag "$ref:edge" --file "$dockerfile" \
               --metadata-file "/tmp/$name.json" "$context"
             local digest
             digest=$(jq -r '."containerimage.digest"' "/tmp/$name.json")
@@ -89,6 +92,7 @@ jobs:
           both=linux/amd64,linux/arm64
           build_one falco         .       deploy/images/falco.Dockerfile         "$both"
           build_one crowdsec      .       deploy/images/crowdsec.Dockerfile      "$both"
+          build_one bouncer       .       deploy/images/bouncer.Dockerfile       "$both"
           build_one wazuh-manager .       deploy/images/wazuh-manager.Dockerfile "$both"
           build_one wazuh-agent   .       deploy/images/wazuh-agent.Dockerfile   "$both"
           build_one intake        intake  intake/Dockerfile                      "$both"

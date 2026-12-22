@@ -3,6 +3,7 @@
 # is the engine.
 #
 #   the engine   registers each edge agent named in AEGIS_CROWDSEC_AGENTS from one secret file,
+#                registers the bouncers of the ban profile from another (crowdsec-bouncer-key),
 #                proves candidate rules, and loads the live ones
 #   an agent     waits for that same secret file, signs in with it, and loads the live rules
 #
@@ -36,6 +37,21 @@ else
     ) &
   else
     echo "aegis: no $pw_file; no edge agent can sign in to this engine until one is set" >&2
+  fi
+  # The ban profile's bouncers, on this host and any other, all present the one key in this file.
+  # Adding a name that exists is refused, so it is removed first: the file always wins.
+  key_file="$secrets/crowdsec-bouncer-key"
+  if [ -s "$key_file" ]; then
+    (
+      until cscli lapi status >/dev/null 2>&1; do sleep 2; done
+      cscli bouncers delete aegis-ban >/dev/null 2>&1
+      # cscli takes the key only as an argument; it is not shown outside this container.
+      if cscli bouncers add aegis-ban -k "$(tr -d '\r\n' < "$key_file")" >/dev/null 2>&1; then
+        echo "aegis: the bouncers of the ban profile may ask for decisions"
+      else
+        echo "aegis: could not register the ban profile's bouncer" >&2
+      fi
+    ) &
   fi
   jobs="prove load"
 fi

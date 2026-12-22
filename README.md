@@ -7,7 +7,11 @@ have no security team. AegisForge wires three proven open-source engines (Wazuh,
 CrowdSec) into one response, keeps every credential in Vault behind OpenID Connect sign-in, and
 gives you a console simple enough to tune without ever opening a rules file.
 
-> **Status: in development.** Version 1 targets three Hetzner servers. See the [roadmap](docs/roadmap.md).
+> **Status: in development.** It is not yet ready to protect a production system. The detectors,
+> the tuning and the alerts run today, on a laptop or beside a product you already run. The full
+> three-server installation on Hetzner, the last two rungs of the ladder and the recovery drill are
+> not finished. [Where version 1 stands](docs/README.md#where-version-1-stands) lists both, and the
+> [roadmap](docs/roadmap.md) says what comes next.
 
 ## What it does
 
@@ -29,16 +33,37 @@ product you already run in Docker Compose, it is one `include:` line and one fol
 
 ## Documents
 
-Start with [docs/README.md](docs/README.md).
+Start with [docs/README.md](docs/README.md). It lists every document in reading order.
+
+## What is in this repository
+
+| Folder | Holds |
+|---|---|
+| `aegis` | The command. `./aegis help` lists what it does. |
+| `examples/` | The quick start's stand-in product, and an example of your own folder of lessons |
+| `deploy/` | The compose application, the detectors' images and settings, and the server installers |
+| `db/` | The `aegis` tables, the roles and the starter lessons |
+| `tune/` | The tuning script: renders the detectors' files, checks the floors, proves and installs |
+| `intake/` | Alert intake, the four channels and the watches |
+| `ladder/` | The response ladder, rungs 1 and 2 |
+| `console/` | The console: seven screens on AdminJS |
+| `scan/` | The scanner: a sealed reader of scripts and rule files |
+| `ops/` | What `./aegis report`, `trace`, `drill attack`, `index` and `scan` run |
+| `infra/` | Terraform for Hetzner Cloud |
+| `demo/` | The demonstration product: a small notes board on Postgres |
+| `site/` | The website |
+| `docs/` | The documents |
+| `tests/`, `tools/` | The tests and the cleanliness check |
 
 ## Contributing, bugs and security
 
-Bugs and requests: [open an issue](../../issues). Changes: fork, then open a pull request; see
-[CONTRIBUTING.md](CONTRIBUTING.md). To report a vulnerability privately, see [SECURITY.md](SECURITY.md).
+Bugs and requests: [open an issue](https://github.com/dphipps4/aegisforge/issues). Changes: fork,
+then open a pull request; see [CONTRIBUTING.md](CONTRIBUTING.md). To report a vulnerability privately, see [SECURITY.md](SECURITY.md).
 
 ## License
 
-AegisForge is free software under the [GNU Affero General Public License, version 3](LICENSE).
+AegisForge is free software under the [GNU Affero General Public License, version 3](LICENSE),
+and no later version (`AGPL-3.0-only`).
 You may use it, change it and run it for any purpose. If you offer a changed version to others,
 including as a service over a network, you must publish your changes under the same license.
 

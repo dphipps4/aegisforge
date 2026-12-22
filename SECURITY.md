@@ -9,6 +9,6 @@ within three working days.
 Include what you found, how to reproduce it, and what an attacker gains. If you have a fix, say so
 and we will arrange a private branch.
 
-In scope: anything in this repository, and the public demonstration servers named in the README.
-Attacking the demonstration servers is welcome; that is what they are for. Please do not attempt
-to exhaust them (denial of service), and do not attack anything else.
+In scope: anything in this repository. There are no public demonstration servers yet. When there
+are, the README will name them, and attacking them will be welcome: that is what they are for.
+Please do not attempt to exhaust them (denial of service), and do not attack anything else.

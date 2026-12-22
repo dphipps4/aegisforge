@@ -60,6 +60,7 @@ already makes your secrets. A service whose file is missing starts anyway and sa
 | `intake-token` | a random value | intake, and everything that sends it an alert |
 | `wazuh-enroll-password` | a random value | the Wazuh manager and every agent |
 | `crowdsec-agent-password` | a random value | the CrowdSec engine and every edge agent |
+| `crowdsec-bouncer-key` | a random value of letters and digits, only when you use the `ban` profile | the CrowdSec engine and every bouncer |
 | `rules-token`, `rules-signing-key` | only when you have more than one host | intake; the tuning script |
 | `hook-secret` | only when you use hooks (step 7) | intake |
 | `channels/ntfy` and the others | one file for each channel you turn on | intake |
@@ -117,6 +118,12 @@ pull the core host's rules, signed, and check them.
 
 Optional profiles: `ntfy` (phone push, if you have no ntfy), `scan` ([the scanner](scan.md)),
 `watch` (Vault and drift).
+
+**Bans are decided by the `core` profile and enforced by the `ban` profile.** Without `ban`, a
+banned address is recorded and told, and can still reach you. Add `--profile ban` on every Linux
+host that should refuse a banned address, with the secret file `crowdsec-bouncer-key` and
+`AEGIS_BAN_LAPI_URL` naming the engine. It is not in the commands above because it changes the
+host's firewall, which you should choose. See [the three detectors](detectors.md).
 
 Then prove it:
 

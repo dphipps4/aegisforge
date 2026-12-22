@@ -1,7 +1,31 @@
 # What it is and how the parts fit
 
 AegisForge is three things wired together: detection, a response, and a recovery you can time.
-Version 1 runs on three servers.
+
+## One application, several profiles
+
+AegisForge is one Docker Compose application. A host's part in it is the set of profiles that host
+switches on, so the same file serves a laptop and several servers.
+
+| Profile | What starts | Where |
+|---|---|---|
+| `host` | Falco, the Wazuh agent | Every Docker host |
+| `edge` | The CrowdSec agent | Every host with a web server |
+| `core` | The Wazuh manager, the CrowdSec engine, alert intake | One host |
+| `tune` | The tuning script, run when asked | The core host |
+| `pull` | The puller of signed rules | Every host that is not the core host |
+
+On a laptop, one machine runs them all: that is the [quick start](quick-start.md). To put
+AegisForge beside a product you already run, you include the application in a compose file of your
+own: see [add it to a product you already run](add-to-your-product.md). The optional profiles, and
+the server-grade ones (Vault, a Postgres, the console, the search index), are listed in
+[configuration](configuration.md).
+
+## The three-server layout
+
+The rest of this page describes the full installation version 1 is built toward: three servers,
+each with its own set of profiles. Creating those servers with one command is planned; see the
+[roadmap](roadmap.md).
 
 ```
                         the internet
@@ -50,6 +74,7 @@ so there is one judgment about what is worth waking someone for.
 
 1. A detector sees something and reports it to Wazuh on `security`.
 2. Wazuh matches it against its rules. Those rules are generated from your lessons (see [tuning](tuning.md)).
+   What each detector watches is in [the three detectors](detectors.md).
 3. Below level 10 it is recorded. At 10 and above it goes to **intake**.
 4. Intake writes one row to `aegis.alert` and sends to every channel that is switched on, each by
    itself, so one channel being down never stops another.
@@ -58,10 +83,12 @@ so there is one judgment about what is worth waking someone for.
 ## How a setting becomes a rule
 
 1. A person changes a row from the console. The console can write rows and nothing else.
-2. The tuning script on `security` notices the request.
-3. It renders the three detectors' files, checks the floors, and replays your real examples
-   through each detector's own tester.
-4. Only if every check passes does it install the files and reload the detectors.
+2. The tuning script on `security` takes the request.
+3. It renders the three detectors' files and checks the floors. Each detector then replays your
+   real examples through its own tester, inside its own container.
+4. Only if every check passes does it install the files and sign a list of them.
+5. Every other host pulls that list, checks the signature and every file against it, and only then
+   loads the rules. Nothing connects in to a host to tune it.
 
 ## What can reach what
 
@@ -69,8 +96,7 @@ so there is one judgment about what is worth waking someone for.
 |---|---|---|
 | The internet | `web`, ports 80 and 443 | Your product and the console |
 | `web` | `data`, port 5432 | Your product reads and writes its data |
-| `web`, `data` | `security`, ports 1514, 8080, 8200, 8480 | Agents report, credentials are fetched, alerts are sent to intake |
-| `security` | `web`, `data`, port 22 on the private network | The tuning script installs rule files |
+| `web`, `data` | `security`, ports 1514, 1515, 8080, 8200, 8480 | Agents enroll and report, credentials are fetched, alerts are sent to intake, signed rules are pulled |
 | A person | Everything, through the administration path | SSH, the Vault screen, the Wazuh dashboard; Google sign-in only |
 
 Nothing else is open. The cloud firewall allows nothing inbound to `data` or `security` from the

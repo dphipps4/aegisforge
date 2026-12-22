@@ -5,6 +5,7 @@
 #   edge      every host with a web server: the CrowdSec agent, reading the web server's log files
 #   core      one host:                     the Wazuh manager, the CrowdSec engine, alert intake
 #   pull      every host that is NOT the core host: pulls the rules the core host published
+#   ban       every Linux host that should REFUSE a banned address: CrowdSec's firewall bouncer
 #   tune      run when asked, never resident:  docker compose --profile tune run --rm tune
 #   ntfy      phone push                    (leave it out if you have ntfy already)
 #
@@ -468,6 +469,40 @@ services:
     depends_on:
       rules-init:
         condition: service_completed_successfully
+
+  # ==== ban: every Linux host that should refuse a banned address ================================
+  bouncer:
+    profiles: [ban]
+    # The engine DECIDES a ban; this ENFORCES it. CrowdSec's firewall bouncer, as pinned
+    # (deploy/images/bouncer.Dockerfile), asks the engine for its decisions and keeps them in two
+    # nftables tables of its own, hooked on input and on forward, so a banned address is refused by
+    # the host and by every port a container publishes. Without this profile a ban is recorded and
+    # told, and stops nobody.
+    #
+    # A PROFILE OF ITS OWN, never on by default, because it is the one service here that changes the
+    # host: it runs on the host's network with the one capability that edits the firewall, and
+    # nothing else. For Linux hosts. On Docker Desktop the "host" is Docker's own virtual machine.
+    image: ${AEGIS_IMAGE_BOUNCER:-ghcr.io/dphipps4/aegisforge/bouncer:${AEGIS_VERSION:-edge}}
+    container_name: aegis-bouncer
+    restart: unless-stopped
+    mem_limit: 64m
+    read_only: true
+    network_mode: host
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_ADMIN
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      # Its settings file, which holds its key: in memory only.
+      - /tmp:size=1m,mode=0700
+    environment:
+      # The engine, as THE HOST reaches it: its published port on the core host, the core host's
+      # private address everywhere else. Its key is the file crowdsec-bouncer-key.
+      AEGIS_BAN_LAPI_URL: ${AEGIS_BAN_LAPI_URL:-http://127.0.0.1:8080}
+    volumes:
+      - *secrets-mount
 
   # ==== ntfy: phone push =========================================================================
   ntfy:

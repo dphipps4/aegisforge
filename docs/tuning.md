@@ -10,6 +10,10 @@ proves the result against real example lines, and only then installs it.
 You will rarely need more than one button, **This is normal**. The rest of this page is what
 happens behind it.
 
+Lessons that belong to your product can also live in your own repository, as files in the folder
+`AEGIS_CONFIG` names. They are loaded into the same tables and held to the same floors and proofs.
+See [add it to a product you already run](add-to-your-product.md).
+
 ## A lesson
 
 One row in `aegis.falco_tuning`, `aegis.crowdsec_tuning` or `aegis.wazuh_tuning`.
@@ -76,15 +80,17 @@ Four checks are code, not settings. No row can turn them off.
 ## What Apply does
 
 The console writes a row to `aegis.tuning_run` and nothing else. It cannot run a command on any
-server. The tuning script on the security server picks the row up and, in order:
+server. The tuning script on the core host picks the row up and, in order:
 
 1. **Reads** the three tables.
 2. **Renders** the detectors' files. The same rows always produce the same bytes.
 3. **Checks the floors.**
-4. **Proves** the result with each detector's own tool: Falco loads the rules, CrowdSec explains
-   the sample requests, and Wazuh's tester replays every example line.
-5. **Installs** to each server by checksum, so a file that did not change is not rewritten, and
-   reloads each detector.
+4. **Proves** the result. Each detector tests the candidate itself, inside its own container, with
+   its own tool: Falco validates the rules, CrowdSec tests its configuration, and Wazuh's tester
+   replays every example line.
+5. **Installs** into the rule volume and signs a list of what it installed. Every other host pulls
+   that list, checks the signature and each file's checksum against it, and only then loads the
+   rules. A single changed byte is refused whole, and the rules already in place stay.
 6. **Records** every check and the outcome in the run row, which is what the console shows you.
 
 If any check fails, **nothing is installed**. The console shows which example failed and how.
@@ -95,14 +101,15 @@ want to read it.
 ## The starter set
 
 A new installation is not empty. `db/seed_tuning.sql` carries the lessons learned from running
-this in production, each with its measured reason: container pulls, health checks, log rotation,
+it in production, each with its measured reason: container pulls, health checks, log rotation,
 the operating system's own update jobs, the container runtime's setup process, a deploy rewriting
 files with the same content. They are ordinary rows. Read them under **Tuning**; switch off any
 that do not apply to you.
 
 ## Adding a lesson by hand
 
-**Tuning**, then **Add a lesson by hand**, or insert a row and its two examples and ask for a run:
+**Tuning**, then **Add a lesson by hand**; or add a file to your own folder; or insert a row and its
+two examples. Then ask for a run:
 
 ```sql
 INSERT INTO aegis.tuning_run (asked_by) VALUES ('you@example.com');

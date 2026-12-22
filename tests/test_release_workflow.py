@@ -74,6 +74,9 @@ def test_images_and_the_compose_application_are_signed_by_digest_and_the_version
     assert 'cosign sign --yes "$ref@$digest"' in SCRIPT and 'cosign sign --yes "$IMAGE_BASE/compose@$digest"' in SCRIPT
     assert not re.search(r"cosign sign --yes \S*:\$", SCRIPT), "never signed by tag"
     assert 'echo "version=${GITHUB_REF_NAME#v}"' in SCRIPT and '--tag "$ref:$VERSION"' in SCRIPT
+    # "edge" is the name the compose files fall back to and the pages' commands use, so a release
+    # moves it to the same bytes it has just built: one build, two tags, signed once by digest.
+    assert '--tag "$ref:$VERSION" --tag "$ref:edge" --file' in SCRIPT
     assert 'export AEGIS_VERSION="$VERSION"' in SCRIPT
     assert 'publish -y --resolve-image-digests "$IMAGE_BASE/compose:$VERSION"' in SCRIPT
     assert "cosign sign-blob --yes --bundle aegisforge-release.json.sigstore.json aegisforge-release.json" in SCRIPT
@@ -112,10 +115,11 @@ def test_the_compose_application_publishes_in_a_dry_run_with_the_flags_the_workf
     assert done.returncode == 0, (done.stdout + done.stderr)[-600:]
 
 
-def test_the_maintainers_page_says_what_he_does_and_that_it_has_never_run():
+def test_the_maintainers_page_says_what_he_does_and_how_far_the_workflow_has_run():
     page = (REPO / "docs" / "releasing.md").read_text()
     assert "`.github/workflows/release.yml`" in page
-    assert "git tag v1.0.0-rc.1" in page and "This workflow has never run." in page
+    assert "git tag v1.0.0-rc.1" in page and "This workflow has never run." not in page
+    assert "release candidates only" in page and "No final version has been tagged." in page
     for name, *_ in BUILDS:
         assert f"`{name}`" in page, f"{name} is built and not in the list of packages to make public"
     # Its path is its identity to the pullers, so it is in exactly one place.

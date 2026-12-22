@@ -122,3 +122,13 @@ def test_no_real_address_or_private_name_is_in_the_files_this_branch_added():
             for found in pattern.findall(line):
                 base = found.split("/")[0]
                 assert found in ALLOWED_ADDRESSES or base in ALLOWED_ADDRESSES or base.startswith("10.0.") or base == "0.0.0.0", f"{path.relative_to(REPO)}:{number}: {found}"
+
+
+def test_the_manager_trips_the_ladder_on_exactly_the_floor_rules_the_starter_lessons_render():
+    """The ids in ossec.conf are typed by hand; the floors' ids live in the starter lessons. If the two
+    differ, the real triggers trip nothing and whatever lesson holds the stale id trips the ladder."""
+    seed = (REPO / "tune" / "seed_data.py").read_text()
+    floors = sorted(re.findall(r'"rule_id": (\d+), "ladder": True', seed))
+    assert len(floors) == 2, floors
+    wired = re.search(r"<rules_id>([\d,]+)</rules_id>", (REPO / "deploy/config/wazuh/ossec.conf").read_text())
+    assert wired and sorted(wired.group(1).split(",")) == floors

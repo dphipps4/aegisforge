@@ -25,7 +25,7 @@ A version with a hyphen is a release candidate and is marked as a pre-release.
 
 1. The run is green. Its last step but one verifies one image and the compose application against
    the identity the pullers use; a release they would refuse stops there.
-2. The packages are public: `falco`, `crowdsec`, `wazuh-manager`, `wazuh-agent`, `intake`, `tune`,
+2. The packages are public: `falco`, `crowdsec`, `bouncer`, `wazuh-manager`, `wazuh-agent`, `intake`, `tune`,
    `scan`, `console`, `postgres`, `demo` and `compose`. GitHub makes a new package private; set each
    to public once.
 3. On a clean machine, a compose file that holds only this starts the laptop profiles:
@@ -37,7 +37,17 @@ A version with a hyphen is a release candidate and is marked as a pre-release.
 
 ## What has not been proved
 
-This workflow has never run. Everything in it that can be checked without a registry is checked by
-`tests/test_release_workflow.py`: every image the compose files name is built, every Dockerfile it
-names exists, every action is pinned to a commit, the compose application publishes in a dry run.
-The first tag is its first real run, and a release candidate is the right first tag for that reason.
+The workflow has run for release candidates only: `v1.0.0-rc.2` to `v1.0.0-rc.4` each built,
+signed and published every image and the compose application, and the packages can be pulled
+without signing in. No final version has been tagged. Everything in the workflow that can be
+checked without a registry is also checked by `tests/test_release_workflow.py`: every image the
+compose files name is built, every Dockerfile it names exists, every action is pinned to a commit,
+the compose application publishes in a dry run.
+
+The tag `edge` is what the compose files fall back to when `AEGIS_VERSION` is not set, and what
+the one-line `docker run` commands on the pages name. Every release moves it to the images it has
+just built, so `edge` is always the newest release, candidate or final. The first release to do
+so is the one after `v1.0.0-rc.4`: until that run is green, `edge` exists only where a checkout
+has built it. Check it afterwards without signing in:
+
+    docker pull ghcr.io/dphipps4/aegisforge/tune:edge

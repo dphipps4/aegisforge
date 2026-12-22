@@ -1,5 +1,5 @@
 -- AegisForge: the aegis schema. Every setting a person may change is a row here.
--- Postgres 16. Idempotent: safe to run again.
+-- Postgres 14 or newer (loaded twice on 14 and on 16 by tests/check_schema.sh). Idempotent: safe to run again.
 --
 -- The shape that matters: a LESSON is a row in one of three tuning tables (one per detector), it
 -- carries its reason, and it cannot be applied without real example lines in tuning_sample.

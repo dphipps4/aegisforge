@@ -24,6 +24,10 @@ services:
       context: ../..
       dockerfile: deploy/images/crowdsec.Dockerfile
   crowdsec-agent: *crowdsec
+  bouncer:
+    build:
+      context: ../..
+      dockerfile: deploy/images/bouncer.Dockerfile
   wazuh-agent:
     build:
       context: ../..

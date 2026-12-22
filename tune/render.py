@@ -12,7 +12,10 @@ Outputs, by path relative to the output directory:
   crowdsec/scenarios/aegis-<slug>.yaml   one scenario per threshold lesson
   crowdsec/web-bans.json                 which ports and connections the web ban covers
   wazuh/local_rules.xml                  rules in the reserved range 100900 to 101999
-  wazuh/ossec_fragment.xml               the active response bound to the floor rules, and the decisions file
+  wazuh/ossec_fragment.xml               what the manager's ossec.conf must declare for these lessons: the active
+                                         response bound to the floor rules, and the decisions file. Nothing
+                                         loads this file: the manager's settings are in its image
+                                         (deploy/config/wazuh/ossec.conf), and a test keeps the two the same.
 """
 from __future__ import annotations
 
@@ -37,7 +40,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "product_dir": "/opt/aegisforge",
     "address_lists": {},
     "crowdsec": {"decisions_log": "/var/log/crowdsec-decisions/decisions.json"},
-    "active_response": {"command": "aegis-ladder", "executable": "ladder-trip.sh", "location": "local"},
+    # The executable is the wrapper the installer puts on the data server (deploy/install/agent.remote.sh).
+    "active_response": {"command": "aegis-ladder", "executable": "aegis-ladder-ar", "location": "local"},
 }
 
 # Falco's stock rules that carry an exception macro for exactly this purpose. Any other stock rule
@@ -518,7 +522,7 @@ def render_wazuh(lessons: list[dict], settings: dict | None = None) -> dict[str,
                                       f"     rule sits before the siblings it must win against. -->\n" + "\n".join(blocks)}
     ar = cfg["active_response"]
     floor_ids = sorted(ids[l["slug"]] for l in floors)
-    fragment = [f"<!-- {HEADER} Merge into the manager's ossec.conf. -->", "<ossec_config>"]
+    fragment = [f"<!-- {HEADER} A record, loaded by nothing: the manager's ossec.conf must say the same. -->", "<ossec_config>"]
     if floor_ids:
         fragment += ["  <command>", f"    <name>{escape(ar['command'])}</name>",
                      f"    <executable>{escape(ar['executable'])}</executable>",

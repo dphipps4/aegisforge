@@ -27,3 +27,4 @@ private_ips = {
 
 data_volume_size              = 40
 data_volume_delete_protection = true
+security_volume_size          = 40
