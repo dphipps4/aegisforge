@@ -1,0 +1,221 @@
+"""What the one compose application must always say: profiles, pins, limits, loopback, and no Docker socket but Falco's."""
+import json
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[1]
+COMPOSE = REPO / "deploy" / "compose"
+APP = COMPOSE / "aegisforge.yml"
+ENV = COMPOSE / "aegisforge.example.env"
+PROFILES = ("host", "edge", "core", "tune", "ntfy")
+SERVER = COMPOSE / "aegisforge.server.yml"
+SERVER_PROFILES = ("vault", "db", "console", "index")
+# The sets the documents name: each profile alone, a laptop, a laptop with its extras, everything.
+COMBINATIONS = [(p,) for p in PROFILES] + [("host", "edge", "core"), ("host", "edge", "core", "ntfy"), PROFILES]
+# Everything in the main file is for a consumer: nothing in it may come from a checkout.
+PUBLISHABLE = set(PROFILES)
+needs_docker = pytest.mark.skipif(shutil.which("docker") is None, reason="docker is not installed")
+
+
+def config(text=None, env=None, profiles=PROFILES):
+    """The application as Compose itself resolves it. `text` checks an altered copy, kept outside the checkout."""
+    with tempfile.TemporaryDirectory() as scratch:
+        path = APP
+        if text is not None:
+            path = Path(scratch) / "altered.yml"
+            path.write_text(text)
+        # Relative paths are read from the real file's folder whichever copy is checked.
+        command = (["docker", "compose", "--project-directory", str(COMPOSE), "-f", str(path)]
+                   + [a for p in profiles for a in ("--profile", p)] + ["config", "--format", "json"])
+        result = subprocess.run(command, capture_output=True, text=True, env=env)
+        assert result.returncode == 0, result.stderr
+        return json.loads(result.stdout)
+
+
+def problems(resolved):
+    """Every way a service breaks the rules. Empty for the real file; the tests below alter one line at a time."""
+    found = []
+    for name, service in resolved["services"].items():
+        image = service.get("image", "")
+        ours = image.startswith("ghcr.io/dphipps4/aegisforge/")      # a release resolves these to digests
+        if not ours and not re.fullmatch(r"[\w./-]+:[\w.-]+@sha256:[0-9a-f]{64}", image):
+            found.append(f"{name}: image {image} is not pinned by tag and digest")
+        if not service.get("mem_limit"):
+            found.append(f"{name}: no memory limit")
+        if not service.get("profiles"):
+            found.append(f"{name}: in no profile, so it would start on every host")
+        for port in service.get("ports", []):
+            if port.get("host_ip") != "127.0.0.1":
+                found.append(f"{name}: port {port.get('published')} is published on {port.get('host_ip') or 'every address'} by default")
+        for volume in service.get("volumes", []):
+            if "docker.sock" in str(volume.get("source", "")):
+                if name != "falco":
+                    found.append(f"{name}: mounts the Docker socket")
+                elif not volume.get("read_only"):
+                    found.append("falco: mounts the Docker socket writable")
+            inside_checkout = volume.get("type") == "bind" and str(volume.get("source", "")).startswith(str(REPO))
+            if inside_checkout and set(service["profiles"]) & PUBLISHABLE:
+                found.append(f"{name}: mounts {volume['source']} from the checkout, so a published copy could not run it")
+        if "build" in service:
+            found.append(f"{name}: has a build section; those belong in aegisforge.build.yml")
+    return found
+
+
+@needs_docker
+@pytest.mark.parametrize("profiles", COMBINATIONS, ids=lambda p: "+".join(p))
+def test_every_profile_and_every_documented_set_is_valid_with_no_variable_set(profiles):
+    env = {"PATH": subprocess.os.environ["PATH"], "HOME": subprocess.os.environ.get("HOME", "/")}
+    resolved = config(env=env, profiles=profiles)
+    assert resolved["services"], profiles
+
+
+@needs_docker
+def test_the_application_breaks_none_of_its_rules():
+    assert problems(config()) == []
+
+
+@needs_docker
+@pytest.mark.parametrize("old, new, complaint", [
+    ("image: binwiederhier/ntfy:v2.14.0@sha256:5a051798d14138c3ecb12c038652558ab6a077e1aceeb867c151cbf5fa8451ef", "image: binwiederhier/ntfy:v2.14.0", "ntfy: image binwiederhier/ntfy:v2.14.0 is not pinned"),
+    ("    mem_limit: 128m\n    command: serve", "    command: serve", "ntfy: no memory limit"),
+    ('- { host_ip: "${AEGIS_BIND:-127.0.0.1}", published: "8480", target: 8480 }', '- { published: "8480", target: 8480 }', "intake: port 8480 is published on every address"),
+    ('- { host_ip: "${AEGIS_BIND:-127.0.0.1}", published: "8480", target: 8480 }', '- { host_ip: "0.0.0.0", published: "8480", target: 8480 }', "intake: port 8480 is published on 0.0.0.0"),
+    ("      - aegis-intake:/var/lib/aegisforge\n", "      - aegis-intake:/var/lib/aegisforge\n      - /var/run/docker.sock:/var/run/docker.sock:ro\n", "intake: mounts the Docker socket"),
+    ("- /var/run/docker.sock:/host/var/run/docker.sock:ro", "- /var/run/docker.sock:/host/var/run/docker.sock", "falco: mounts the Docker socket writable"),
+    ("  intake:\n    profiles: [core]\n", "  intake:\n", "intake: in no profile"),
+    ("      - aegis-intake:/var/lib/aegisforge\n", "      - aegis-intake:/var/lib/aegisforge\n      - ../config/crowdsec/profiles.yaml:/x:ro\n", "intake: mounts"),
+    ("    read_only: true\n    cap_drop:", "    build: {context: ../../intake}\n    read_only: true\n    cap_drop:", "intake: has a build section"),
+])
+def test_each_rule_fails_when_one_line_breaks_it(old, new, complaint):
+    text = APP.read_text()
+    assert text.count(old) == 1, old
+    found = problems(config(text=text.replace(old, new)))
+    assert any(p.startswith(complaint) for p in found), found
+
+
+def test_no_variable_is_required_and_every_one_is_in_the_example_settings():
+    text = APP.read_text()
+    assert ":?" not in re.sub(r"#.*", "", text), "a required variable would stop hosts that never run its profile"
+    used = set(re.findall(r"(?<!\$)\$\{([A-Z][A-Z0-9_]*)", text))      # a default may hold a variable of its own
+    used |= set(re.findall(r"(?<!\$)\$\{([A-Z][A-Z0-9_]*)", SERVER.read_text()))
+    in_env = set(re.findall(r"^(?:# )?([A-Z][A-Z0-9_]*)=", ENV.read_text(), re.M))
+    assert used - in_env == set(), f"not in aegisforge.example.env: {sorted(used - in_env)}"
+    assert in_env - used == set(), f"in aegisforge.example.env and read by nothing: {sorted(in_env - used)}"
+
+
+def test_the_example_settings_hold_no_secret():
+    for line in ENV.read_text().splitlines():
+        if "=" in line and not line.startswith("#"):
+            key, value = line.split("=", 1)
+            assert not re.search(r"(PASSWORD|SECRET|TOKEN|KEY)$", key), key
+            assert not re.search(r"[A-Za-z0-9+/_-]{32,}", value), line
+
+
+@needs_docker
+def test_the_settings_written_into_the_file_equal_their_copies_under_deploy_config():
+    configs = config()["configs"]
+    strip = lambda text: [l.rstrip() for l in text.splitlines() if l.strip() and not l.lstrip().startswith("#")]
+    for name, path in (("crowdsec-profiles", "profiles.yaml"), ("crowdsec-notify-intake", "notifications/intake.yaml")):
+        # Compose prints a literal dollar sign doubled.
+        assert strip(configs[name]["content"].replace("$$", "$")) == strip((REPO / "deploy" / "config" / "crowdsec" / path).read_text()), name
+
+
+def test_the_thin_images_start_from_pinned_images_and_carry_their_settings():
+    for name, setting in (("wazuh-manager", "deploy/config/wazuh/ossec.conf"), ("wazuh-agent", "deploy/config/wazuh/agent.ossec.conf")):
+        text = (REPO / "deploy" / "images" / f"{name}.Dockerfile").read_text()
+        froms = [l for l in text.splitlines() if l.startswith("FROM ")]
+        assert froms and all(re.search(r":[\w.-]+@sha256:[0-9a-f]{64}$", l) for l in froms), name
+        assert f"COPY {setting} /wazuh-config-mount/etc/ossec.conf" in text, name
+    agent = (REPO / "deploy" / "config" / "wazuh" / "agent.ossec.conf").read_text()
+    assert '<directories realtime="yes">/host/etc</directories>' in agent and "<location>/var/log/aegisforge/falco.json</location>" in agent
+
+
+@needs_docker
+def test_the_application_can_be_published():
+    """The whole point of one file: a consumer includes it by version. A dry run pushes nothing."""
+    result = subprocess.run(["docker", "compose", "--dry-run", "-f", str(APP), "publish", "-y", "registry.invalid/aegisforge/compose:0.0.0-test"],
+                            capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    assert result.returncode == 0 and "published" in result.stdout + result.stderr, (result.stdout + result.stderr)[-600:]
+
+
+def test_no_port_is_written_as_one_string():
+    # Compose's publish refuses a port string that holds a variable ("expected a map or struct"); a map is accepted.
+    assert not re.search(r'^\s+- "[^"\n]*:\d+:\d+"', APP.read_text(), re.M)
+
+
+@needs_docker
+def test_every_file_the_tuning_script_writes_lands_where_its_detector_reads():
+    sys.path.insert(0, str(REPO))
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from test_tune_support import seed_lessons
+    from tune import render
+    services = config()["services"]
+    mounts = lambda name: {v["target"]: v for v in services[name].get("volumes", []) if v.get("source") == "aegis-rules"}
+    # The tuning script writes the rendered tree, as rendered, into the one rule volume.
+    assert list(mounts("tune")) == ["/rules"] and not mounts("tune")["/rules"].get("read_only")
+    readers = {"falco": ["falco"], "wazuh": ["wazuh-manager"], "crowdsec": ["crowdsec", "crowdsec-agent"]}
+    for path in render.render_all(seed_lessons()):
+        top = path.split("/")[0]
+        assert top in readers, f"{path}: no detector reads the folder {top}"
+        for name in readers[top]:
+            assert mounts(name).get("/rules", {}).get("read_only"), f"{path}: {name} does not mount the rule volume read-only at /rules"
+    assert "rules_files[]=/rules/falco" in services["falco"]["command"], "Falco is not told to load the folder the tuning script writes"
+    assert "AEGIS_TUNE_RENDERED" not in APP.read_text(), "a setting nothing reads"
+
+
+@needs_docker
+def test_the_build_file_names_every_image_of_ours_and_nothing_else():
+    services = whole()["services"]
+    ours = {n for n, s in services.items() if s["image"].startswith("ghcr.io/dphipps4/aegisforge/")}
+    built = {n for n, s in services.items() if "build" in s}
+    assert ours == built, f"ours and not built: {sorted(ours - built)}; built and not ours: {sorted(built - ours)}"
+
+
+def env_file_users(text):
+    """Services in a publishable profile that read an env_file. Read from the text: Compose drops an optional, absent one."""
+    body = text[text.index("\nservices:\n"):text.index("\nconfigs:\n")]
+    found = []
+    for block in re.split(r"\n(?=  [a-z][a-z-]*:\n)", body):
+        name = re.match(r"\s*([a-z][a-z-]*):", block)
+        profiles = re.search(r"^    profiles: \[([^\]]*)\]", block, re.M)
+        if name and profiles and set(re.split(r",\s*", profiles.group(1))) & PUBLISHABLE and re.search(r"^    env_file:", block, re.M):
+            found.append(name.group(1))
+    return found
+
+
+def test_no_service_a_consumer_runs_reads_an_env_file():
+    # Publishing rewrites an env_file line to a file it does not ship, and the include then fails (measured 2026-12-19).
+    text = APP.read_text()
+    assert env_file_users(text) == []
+    old = "    read_only: true\n    cap_drop:"
+    assert text.count(old) == 1
+    assert env_file_users(text.replace(old, "    env_file: *secrets-env\n" + old)) == ["intake"]
+
+
+def whole(env=None):
+    """Every file together, as a checkout uses them."""
+    files = [APP, SERVER, COMPOSE / "aegisforge.build.yml", COMPOSE / "aegisforge.server.build.yml"]
+    command = (["docker", "compose"] + [a for f in files for a in ("-f", str(f))]
+               + [a for p in PROFILES + SERVER_PROFILES for a in ("--profile", p)] + ["config", "--format", "json"])
+    result = subprocess.run(command, capture_output=True, text=True, env=env)
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+@needs_docker
+def test_the_server_grade_services_keep_the_same_rules_with_no_variable_set():
+    env = {"PATH": subprocess.os.environ["PATH"], "HOME": subprocess.os.environ.get("HOME", "/")}
+    resolved = whole(env=env)
+    assert {"vault", "postgres", "console", "wazuh-indexer", "wazuh-dashboard"} <= set(resolved["services"])
+    # Pins, limits, profiles, loopback and the socket rule hold for them too. Mounts from the checkout
+    # and build sections are what keeps them out of the main file, so those two lines are set aside.
+    found = [p for p in problems(resolved) if "has a build section" not in p]
+    assert found == [], found
+    for name in ("vault", "postgres", "console", "wazuh-indexer", "wazuh-dashboard"):
+        assert set(resolved["services"][name]["profiles"]) <= set(SERVER_PROFILES), name

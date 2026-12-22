@@ -1,0 +1,433 @@
+# AegisForge as ONE compose application. A server role is no longer a file: it is a set of
+# PROFILES, so one laptop can run all of them and several servers can split them.
+#
+#   host      once on every Docker host:   Falco, and the Wazuh agent as a container
+#   edge      every host with a web server: the CrowdSec agent, reading the web server's log files
+#   core      one host:                     the Wazuh manager, the CrowdSec engine, alert intake
+#   tune      run when asked, never resident:  docker compose run --rm tune --once --install-dir /rules
+#   ntfy      phone push                    (leave it out if you have ntfy already)
+#
+# THIS FILE IS WHAT A CONSUMER INCLUDES, so it holds only what runs from published images with no
+# checkout. Vault, Postgres, the console and the Wazuh indexer are server-grade today (they want
+# certificates and files from a checkout) and live in aegisforge.server.yml, used with this file.
+#
+# A laptop:      docker compose --profile host --profile edge --profile core up -d   (after an include of
+#                the published file; from a checkout see IMAGES below)
+# Split hosts:   the same file on each, each with its own profiles, and AEGIS_BIND set to that
+#                host's private address so the others can reach it.
+#
+# EVERY VARIABLE HAS A DEFAULT, and the defaults are a laptop: every published port is on loopback,
+# every piece of state is a named volume. Nothing here is required, because Compose reads the whole
+# file whichever profiles are on, and a required variable for a profile you never run would stop
+# the ones you do. The variables are in deploy/compose/aegisforge.example.env.
+#
+# NOTHING IS PUBLISHED ON A PUBLIC ADDRESS. A port another host must reach is bound to AEGIS_BIND,
+# one a person reaches to AEGIS_BIND_ADMIN, and both default to loopback.
+#
+# THE DOCKER SOCKET. Only Falco mounts it, read-only, and only to learn each container's name:
+# without it an alert carries a container's id and no name or image (measured 2026-12-19), and a
+# lesson that tells containers apart by name could not. Nothing else has it. CrowdSec reads log
+# FILES, and nothing reloads or tunes a detector through Docker.
+#
+# SECRETS never sit in this file or in the settings file. AEGIS_SECRETS is a folder (or a volume)
+# mounted read-only at /run/aegisforge, and each service reads its own files there. A service whose
+# secret is missing starts anyway and says what it lacks.
+#
+# IMAGES. Ours default to the released names, at AEGIS_VERSION. This file has no build section, so
+# a published copy needs no checkout. In a checkout, add the build file:
+#   docker compose -f deploy/compose/aegisforge.yml -f deploy/compose/aegisforge.build.yml ... up --build
+#
+# RULES. The tuning script writes one tree into one volume, aegis-rules, and every detector mounts
+# that volume read-only at /rules. Falco loads /rules/falco by itself. The Wazuh manager and
+# CrowdSec do not load their folders yet: that arrives with their watchers.
+#
+# NOTHING HERE MOUNTS A FILE FROM A CHECKOUT, reads an env_file or has a build section: publishing
+# refuses or breaks each of them (measured 2026-12-19). tests/test_one_compose_application.py holds
+# that line.
+
+name: aegisforge
+
+x-secrets-mount: &secrets-mount ${AEGIS_SECRETS:-aegis-secrets}:/run/aegisforge:ro
+
+services:
+  # ==== the rule volume's folders ================================================================
+  rules-init:
+    profiles: [host, edge, core, tune]
+    # Runs once and exits: it makes the folders of the rule volume and hands them to the tuning
+    # script's user. Falco watches a folder for new files only if the folder is there when it
+    # starts (measured 2026-12-19), so the folders exist before any detector does.
+    image: ${AEGIS_IMAGE_TUNE:-ghcr.io/dphipps4/aegisforge/tune:${AEGIS_VERSION:-edge}}
+    restart: "no"
+    mem_limit: 64m
+    user: "0"
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+    security_opt:
+      - no-new-privileges:true
+    entrypoint: ["/bin/sh", "-c", "mkdir -p /rules/falco /rules/wazuh /rules/crowdsec && chown -R 10002 /rules"]
+    volumes:
+      - aegis-rules:/rules
+
+  # ==== host: once on every Docker host ==========================================================
+  falco:
+    profiles: [host]
+    depends_on:
+      rules-init:
+        condition: service_completed_successfully
+    # 448m, MEASURED: Falco peaks near 372 MiB while it loads its rules and opens the kernel probe,
+    # then settles near 64 MiB. At 128m the kernel killed it on every start.
+    # 0.45.2 because older versions' kernel probes are rejected by newer kernels' verifier.
+    # MEASURED on Docker Desktop (kernel 6.12, Apple Silicon), 2026-12-19: the modern eBPF probe
+    # loads there, and Falco restarts by itself when a file in /etc/falco/rules.d changes.
+    image: falcosecurity/falco:0.45.2@sha256:1562a643953f938e02f47319b5214d93a235f11f646d60e9b8a516fd5a64698e
+    container_name: aegis-falco
+    restart: unless-stopped
+    mem_limit: 448m
+    privileged: true
+    # Falco writes its alerts to a file the Wazuh agent on this host reads, so there is one route
+    # for every event: detector, then Wazuh, then intake.
+    command: ["/usr/bin/falco", "-o", "engine.kind=modern_ebpf", "-o", "json_output=true", "-o", "stdout_output.enabled=false", "-o", "file_output.enabled=true", "-o", "file_output.keep_alive=true", "-o", "file_output.filename=/var/log/aegisforge/falco.json", "-o", "rules_files[]=/rules/falco"]
+    volumes:
+      # Read-only, and only to name containers. See THE DOCKER SOCKET above.
+      - /var/run/docker.sock:/host/var/run/docker.sock:ro
+      - /proc:/host/proc:ro
+      - /etc:/host/etc:ro
+      # The rule volume. Falco loads its folder after its stock rules, and loads it again by itself
+      # when a file there changes.
+      - aegis-rules:/rules:ro
+      - aegis-falco-log:/var/log/aegisforge
+
+  wazuh-agent:
+    profiles: [host]
+    image: ${AEGIS_IMAGE_WAZUH_AGENT:-ghcr.io/dphipps4/aegisforge/wazuh-agent:${AEGIS_VERSION:-edge}}
+    container_name: aegis-wazuh-agent
+    restart: unless-stopped
+    # MEASURED 2026-12-19: 22 MiB at rest.
+    mem_limit: 256m
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      # The manager, by name on one host, or by the core host's private address when hosts are split.
+      WAZUH_MANAGER_SERVER: ${AEGIS_MANAGER:-wazuh-manager}
+      WAZUH_AGENT_NAME: ${AEGIS_AGENT_NAME:-aegis-host}
+    volumes:
+      - *secrets-mount
+      # THE AGENT'S IDENTITY. Without this volume every recreate enrolls a new agent and leaves the
+      # last one dead in the manager's list.
+      - aegis-wazuh-agent-etc:/var/ossec/etc
+      # What it watches, read-only. The host's settings folder, as it changes.
+      - /etc:/host/etc:ro
+      # What it forwards: Falco's alerts on this host.
+      - aegis-falco-log:/var/log/aegisforge:ro
+
+  # ==== edge: every host with a web server =======================================================
+  crowdsec-agent:
+    profiles: [edge]
+    image: crowdsecurity/crowdsec:v1.8.1@sha256:0f2523fa61ef507f15d953045cface490cc880670c62f2755ced17524107f71a
+    container_name: aegis-crowdsec-agent
+    restart: unless-stopped
+    # MEASURED 2026-12-19: 38 MiB at rest.
+    mem_limit: 256m
+    # The agent signs in to the engine with the password in crowdsec-agent-password, the same file
+    # the engine registers it from. Until that file exists it waits and says so, in place of
+    # failing and restarting for ever.
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        pw_file=/run/aegisforge/crowdsec-agent-password
+        said=""
+        until [ -s "$$pw_file" ]; do
+          [ -n "$$said" ] || echo "aegis: no $$pw_file; waiting for it before signing in to the engine" >&2
+          said=1
+          sleep 30
+        done
+        AGENT_PASSWORD="$$(cat "$$pw_file")"
+        export AGENT_PASSWORD
+        exec /bin/bash /docker_start.sh
+    environment:
+      COLLECTIONS: ${AEGIS_CROWDSEC_COLLECTIONS:-crowdsecurity/nginx crowdsecurity/linux}
+      # An agent only: it reads logs and reports to the engine. Decisions live in the engine.
+      DISABLE_LOCAL_API: "true"
+      AGENT_USERNAME: ${AEGIS_CROWDSEC_AGENT_NAME:-edge-agent}
+      LOCAL_API_URL: ${AEGIS_LAPI_URL:-http://crowdsec:8080}
+    configs:
+      - source: crowdsec-acquis-edge
+        target: /etc/crowdsec/acquis.yaml
+    volumes:
+      - *secrets-mount
+      - aegis-crowdsec-agent-data:/var/lib/crowdsec/data
+      # YOUR WEB SERVER'S LOG FILES: the folder, or the named volume, it writes its access log to.
+      # Files, not Docker's log stream, because reading that stream needs the Docker socket.
+      - ${AEGIS_WEB_LOGS:-aegis-web-logs}:/logs/web:ro
+      # The rule volume: whitelists, scenarios and trust lists, under /rules/crowdsec.
+      - aegis-rules:/rules:ro
+
+  # ==== core: one host ===========================================================================
+  wazuh-manager:
+    profiles: [core]
+    image: ${AEGIS_IMAGE_WAZUH_MANAGER:-ghcr.io/dphipps4/aegisforge/wazuh-manager:${AEGIS_VERSION:-edge}}
+    container_name: aegis-wazuh-manager
+    hostname: wazuh-manager
+    restart: unless-stopped
+    # MEASURED 2026-12-19: 498 MiB at rest with no indexer.
+    mem_limit: 1g
+    # Secret variables (INDEXER_PASSWORD, API_PASSWORD) come from the file wazuh-manager.env in the
+    # secrets folder, read by the image's start script. Not from an env_file: a published copy of
+    # this file cannot carry one.
+    environment:
+      # Empty means no indexer, and the image then leaves Filebeat off. With the index profile up,
+      # set it to https://wazuh.indexer:9200; the password arrives as INDEXER_PASSWORD.
+      INDEXER_URL: ${AEGIS_INDEXER_URL:-}
+      INDEXER_USERNAME: admin
+      FILEBEAT_SSL_VERIFICATION_MODE: full
+      SSL_CERTIFICATE_AUTHORITIES: /etc/aegisforge/tls/wazuh/root-ca.pem
+      SSL_CERTIFICATE: /etc/aegisforge/tls/wazuh/wazuh.manager.pem
+      SSL_KEY: /etc/aegisforge/tls/wazuh/wazuh.manager-key.pem
+      API_USERNAME: wazuh-wui
+    ports:
+      - { host_ip: "${AEGIS_BIND:-127.0.0.1}", published: "1514", target: 1514 }   # agent events
+      - { host_ip: "${AEGIS_BIND:-127.0.0.1}", published: "1515", target: 1515 }   # agent enrollment (password-gated)
+      # The manager's API can rewrite agent configuration, which is to say blind the thing watching
+      # it. It is published for people only, never on the address other hosts use.
+      - { host_ip: "${AEGIS_BIND_ADMIN:-127.0.0.1}", published: "55000", target: 55000 }
+    volumes:
+      - *secrets-mount
+      - ${AEGIS_TLS:-aegis-tls}:/etc/aegisforge/tls:ro
+      # The rule volume: the rules the tuning script renders from your lessons, under /rules/wazuh.
+      - aegis-rules:/rules:ro
+      - aegis-wazuh-data:/var/ossec/data
+      # THE API'S ACCOUNT DATABASE. Without this volume it lives in the container's writable layer,
+      # and every recreate resets the API users to the shipped default passwords.
+      - aegis-wazuh-api:/var/ossec/api/configuration
+      # THE ALERT ARCHIVE, the evidence trail. Without this volume a recreate destroys it, which is
+      # the moment you least want to lose the record of what fired.
+      - aegis-wazuh-logs:/var/ossec/logs
+      - aegis-wazuh-filebeat:/var/lib/filebeat
+    ulimits:
+      nofile: { soft: 655360, hard: 655360 }
+    networks:
+      default:
+        aliases: [wazuh.manager]
+
+  crowdsec:
+    profiles: [core]
+    image: crowdsecurity/crowdsec:v1.8.1@sha256:0f2523fa61ef507f15d953045cface490cc880670c62f2755ced17524107f71a
+    container_name: aegis-crowdsec
+    restart: unless-stopped
+    mem_limit: 256m
+    # Once its local API answers, the engine registers each edge agent named in AEGIS_CROWDSEC_AGENTS
+    # with the password in crowdsec-agent-password, so no one registers an agent by hand. Registering
+    # again is harmless: it sets the same password.
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        # Secret variables (the intake token for notifications) from the secrets folder.
+        if [ -s /run/aegisforge/crowdsec.env ]; then set -a; . /run/aegisforge/crowdsec.env; set +a; fi
+        pw_file=/run/aegisforge/crowdsec-agent-password
+        if [ -s "$$pw_file" ]; then
+          (
+            until cscli lapi status >/dev/null 2>&1; do sleep 2; done
+            for agent in $$AEGIS_CROWDSEC_AGENTS; do
+              if cscli machines add "$$agent" --password "$$(cat "$$pw_file")" --force -f /dev/null >/dev/null 2>&1; then
+                echo "aegis: the edge agent $$agent may sign in"
+              else
+                echo "aegis: could not register the edge agent $$agent" >&2
+              fi
+            done
+          ) &
+        else
+          echo "aegis: no $$pw_file; no edge agent can sign in to this engine until one is set" >&2
+        fi
+        exec /bin/bash /docker_start.sh
+    environment:
+      COLLECTIONS: "crowdsecurity/sshd crowdsecurity/linux"
+      GID: "0"
+      # Every edge agent's name, separated by spaces. Each edge host sets its own in
+      # AEGIS_CROWDSEC_AGENT_NAME.
+      AEGIS_CROWDSEC_AGENTS: ${AEGIS_CROWDSEC_AGENTS:-edge-agent}
+    ports:
+      # The local API, for the agents and the bouncers on every host.
+      - { host_ip: "${AEGIS_BIND:-127.0.0.1}", published: "8080", target: 8080 }
+    configs:
+      - source: crowdsec-acquis-core
+        target: /etc/crowdsec/acquis.yaml
+      # Remediation profiles and the notification to intake, placed over the image's own.
+      - source: crowdsec-profiles
+        target: /etc/crowdsec/profiles.yaml
+      - source: crowdsec-notify-intake
+        target: /etc/crowdsec/notifications/intake.yaml
+    volumes:
+      - *secrets-mount
+      - aegis-rules:/rules:ro
+      - aegis-crowdsec-data:/var/lib/crowdsec/data
+      # THE CONFIG DIRECTORY ITSELF, so the engine's identity survives a recreate. Without it every
+      # recreate registers a NEW engine and leaves the last one "offline" in the console.
+      - aegis-crowdsec-etc:/etc/crowdsec
+      # The host's own sign-in log, where there is one. On a laptop the files are simply absent.
+      - ${AEGIS_HOST_LOGS:-/var/log}:/var/log/host:ro
+    healthcheck:
+      test: ["CMD", "cscli", "lapi", "status"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  intake:
+    profiles: [core]
+    # The one door for alerts: Wazuh, Falco and CrowdSec in, every channel out.
+    image: ${AEGIS_IMAGE_INTAKE:-ghcr.io/dphipps4/aegisforge/intake:${AEGIS_VERSION:-edge}}
+    container_name: aegis-intake
+    restart: unless-stopped
+    mem_limit: 128m
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      # Inside the container it listens on every interface; the PUBLISHED port below is what is
+      # bound to an address.
+      AEGIS_INTAKE_BIND: "0.0.0.0"
+      AEGIS_INTAKE_PORT: "8480"
+    ports:
+      - { host_ip: "${AEGIS_BIND:-127.0.0.1}", published: "8480", target: 8480 }
+    volumes:
+      # The token, the database login and each channel's secret, read-only.
+      - *secrets-mount
+      # The spool and the channel cache: the only place it writes.
+      - aegis-intake:/var/lib/aegisforge
+    tmpfs:
+      - /tmp
+
+  # ==== tune: run when asked =====================================================================
+  tune:
+    profiles: [tune]
+    # Turns your lessons into the detectors' files and proves them. It is not a resident service:
+    #   docker compose -f deploy/compose/aegisforge.yml run --rm tune <command>
+    image: ${AEGIS_IMAGE_TUNE:-ghcr.io/dphipps4/aegisforge/tune:${AEGIS_VERSION:-edge}}
+    mem_limit: 256m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - *secrets-mount
+      # THE RULE VOLUME. The tuning script writes the whole rendered tree here, exactly as it names
+      # the files (falco/..., wazuh/..., crowdsec/...): run it with --install-dir /rules. Every
+      # detector mounts the same volume read-only at /rules, so a file it writes is a file they see.
+      - aegis-rules:/rules
+      - aegis-tune:/var/lib/aegisforge
+    depends_on:
+      rules-init:
+        condition: service_completed_successfully
+
+  # ==== ntfy: phone push =========================================================================
+  ntfy:
+    profiles: [ntfy]
+    # Deny-all with tokens: intake publishes with one, your phone subscribes with another.
+    image: binwiederhier/ntfy:v2.14.0@sha256:5a051798d14138c3ecb12c038652558ab6a077e1aceeb867c151cbf5fa8451ef
+    container_name: aegis-ntfy
+    restart: unless-stopped
+    mem_limit: 128m
+    command: serve
+    environment:
+      # BASE_URL MUST BE THE ADDRESS YOUR PHONE USES. It is the URL ntfy advertises and the one the
+      # phone app fetches message bodies from after a push wake-up, and it must match what the phone
+      # app has EXACTLY (http against https, a number against a name, a trailing slash), or no push
+      # arrives and nothing is logged as an error on either end.
+      NTFY_BASE_URL: ${NTFY_BASE_URL:-http://127.0.0.1:8090}
+      # The relay that lets a self-hosted ntfy wake an iPhone. What leaves your hosts is a hashed
+      # topic and the fact that a message occurred: never the body, the title, the priority or the
+      # sender. Set it empty to turn it off, and alerts then appear only when you open the app.
+      NTFY_UPSTREAM_BASE_URL: ${NTFY_UPSTREAM_BASE_URL:-https://ntfy.sh}
+      # Without a cache FILE the message cache is memory-only and every restart erases the alert
+      # history, which is the thing you look for after an incident.
+      NTFY_CACHE_FILE: /var/lib/ntfy/cache.db
+      NTFY_CACHE_DURATION: "168h"
+      NTFY_AUTH_FILE: /var/lib/ntfy/auth.db
+      NTFY_AUTH_DEFAULT_ACCESS: deny-all
+      NTFY_BEHIND_PROXY: "false"
+      NTFY_LISTEN_HTTP: ":8090"
+    ports:
+      - { host_ip: "${AEGIS_BIND:-127.0.0.1}", published: "8090", target: 8090 }
+    volumes:
+      - aegis-ntfy:/var/lib/ntfy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O- http://localhost:8090/v1/health | grep -q healthy"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+# Small settings files, written here so the file carries them wherever it is published. Each is
+# held equal to its copy under deploy/config/crowdsec by a test.
+configs:
+  crowdsec-acquis-edge:
+    content: |
+      filenames:
+        - /logs/web/*.log
+      labels:
+        type: ${AEGIS_WEB_LOG_TYPE:-nginx}
+  crowdsec-acquis-core:
+    content: |
+      filenames:
+        - /var/log/host/auth.log
+        - /var/log/host/syslog
+      labels:
+        type: syslog
+  crowdsec-profiles:
+    content: |
+      name: default_ip_remediation
+      filters:
+       - Alert.Remediation == true && Alert.GetScope() == "Ip"
+      decisions:
+       - type: ban
+         duration: 4h
+      duration_expr: "GetDecisionsCount(Alert.GetValue()) >= 2 ? '168h' : (GetDecisionsCount(Alert.GetValue()) == 1 ? '24h' : '4h')"
+      notifications:
+       - aegis_intake
+      on_success: break
+      ---
+      name: default_range_remediation
+      filters:
+       - Alert.Remediation == true && Alert.GetScope() == "Range"
+      decisions:
+       - type: ban
+         duration: 4h
+      notifications:
+       - aegis_intake
+      on_success: break
+  crowdsec-notify-intake:
+    content: |
+      type: http
+      name: aegis_intake
+      log_level: info
+      format: |
+        {{ . | toJson }}
+      url: http://aegis-intake:8480/v1/crowdsec
+      method: POST
+      headers:
+        Content-Type: application/json
+        Authorization: "Bearer $${AEGIS_INTAKE_TOKEN}"
+      skip_tls_verify: false
+      timeout: 10s
+
+volumes:
+  aegis-secrets:
+  aegis-tls:
+  aegis-web-logs:
+  aegis-falco-log:
+  aegis-rules:
+  aegis-wazuh-agent-etc:
+  aegis-wazuh-data:
+  aegis-wazuh-api:
+  aegis-wazuh-logs:
+  aegis-wazuh-filebeat:
+  aegis-crowdsec-agent-data:
+  aegis-crowdsec-data:
+  aegis-crowdsec-etc:
+  aegis-intake:
+  aegis-tune:
+  aegis-ntfy:

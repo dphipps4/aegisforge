@@ -1,0 +1,11 @@
+# How the server-grade images are built from a checkout. Used after aegisforge.yml,
+# aegisforge.server.yml and aegisforge.build.yml.
+
+services:
+  console:
+    build:
+      context: ../../console
+  postgres:
+    build:
+      context: ..
+      dockerfile: postgres.Dockerfile
