@@ -550,4 +550,4 @@ def test_a_consumers_folder_may_carry_rules_for_the_scanner_and_no_detector_is_g
     (tmp_path / "rules" / "elsewhere" / "a.yaml").write_text("x")
     problems = consumer.Folder(tmp_path).problems
     assert any("rules/scan/notes.txt: a rule file here ends in .yaml or .yml" in p for p in problems)
-    assert any("rules/elsewhere/a.yaml: is not in rules/falco, rules/wazuh, rules/crowdsec/scenarios or rules/scan" in p for p in problems)
+    assert any("rules/elsewhere/a.yaml: is not in rules/falco, rules/wazuh, rules/scan, or rules/crowdsec" in p for p in problems)

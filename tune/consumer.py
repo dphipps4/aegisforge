@@ -6,16 +6,25 @@ their repository; nothing in it is a secret.
                                by slug, so a lesson whose file is removed leaves the tables too.
     samples/*.json             more samples: a list of {lesson, kind: ours|neighbor, line, expect}, or for a
                                Wazuh rule file of theirs {rule_file, line, expect: {rule, level}}, or a
-                               replay that runs a detector for real (tune/replay.py).
-    rules/falco/*.yaml         their own Falco rules, macros and lists
-    rules/wazuh/*.xml          their own Wazuh rules, ids 102000 to 109999
+                               replay that runs a detector for real (tune/replay.py). Or a SET for their
+                               Wazuh rule files, one object: fires and lines (a line, the rule and level it
+                               must reach), silent (a line no rule may take), bursts (a line, how many times,
+                               and the rule the last one must reach), syscheck and rootcheck (events the
+                               rule tester cannot take, replayed in Python).
+    rules/falco/*.yaml         their own Falco rules, macros and lists, and their changes to stock rules
+    rules/wazuh/*.xml          their own Wazuh rules, any id Wazuh keeps for custom rules (100000 to 120000)
     rules/crowdsec/scenarios/*.yaml   their own CrowdSec scenarios
+    rules/crowdsec/whitelists/*.yaml  their own whitelist parsers (requests CrowdSec must never ban)
+    rules/crowdsec/acquis/*.yaml      their own acquisition files (which logs CrowdSec reads)
+    rules/crowdsec/profiles.yaml      their own remediation profiles, in place of the rendered ones
     rules/scan/*.yaml          their own rules for the scanner (semgrep's format); only the scanner reads them
     hooks.yaml                 what the response ladder calls on trip and on release
 
-A rule file brings what is truly theirs. It may not quiet, lower or switch off anything it did not
-define: that is tuning, and tuning goes through a lesson, which carries a reason, samples that are
-replayed, and the floors. So the floors hold for rule files too (check_rules).
+A rule file brings what is theirs, including what they ran before they met AegisForge: their rule
+numbers, their appended conditions and overrides of stock Falco rules, their whitelists. Every change
+to a rule the folder does not define is NAMED in the proof, so nothing is quieted unseen. What a rule
+file may never do is switch a rule off, overwrite a Wazuh rule, or touch a floor: the floors hold for
+rule files too (check_rules).
 
     aegis_tune.py prove /config      proves the folder with no database: the starter lessons and theirs,
                                      the floors, every sample replayed. Their own pipeline runs it.
@@ -33,10 +42,11 @@ DETECTORS = ("falco", "crowdsec", "wazuh")
 KINDS = ("quiet", "level", "threshold", "switch", "trust")
 LESSON_KEYS = {"detector", "slug", "title", "kind", "match", "action", "reason", "enabled", "samples",
                "seen_count", "seen_period"}
-CONSUMER_IDS = (102000, 109999)      # Wazuh rule ids a consumer's own rule files may use
+CONSUMER_IDS = (100000, 120000)      # Wazuh's own range for custom rules. A consumer may use any of it.
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{1,62}")
 FILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,80}")
 HOOK_EVENTS = ("trip", "release")
+SET_PARTS = ("fires", "lines", "silent", "bursts", "syscheck", "rootcheck")
 
 
 class Folder:
@@ -52,6 +62,8 @@ class Folder:
         self.replays: dict[str, list[dict]] = {"crowdsec": [], "falco": []}   # see tune/replay.py
         self.hooks: dict[str, list[dict]] = {}
         self.scan_rules: list[str] = []             # names under rules/scan/, read only by the scanner
+        self.stood_in: list[str] = []               # their Wazuh rules a floor stands in for (see add_rules)
+        self.aside: list[str] = []                  # our lessons that stand aside for their rule of the same number
         if not self.root.is_dir():
             self.problems.append(f"{self.root} is not a folder")
             return
@@ -119,6 +131,9 @@ class Folder:
         for path in sorted((self.root / "samples").glob("*.json")) if (self.root / "samples").is_dir() else []:
             where = str(path.relative_to(self.root))
             data = self._load(path)
+            if isinstance(data, dict):
+                self._read_sample_set(data, where)
+                continue
             for number, item in enumerate(data if isinstance(data, list) else [], 1):
                 label = f"{where}, sample {number}"
                 if isinstance(item, dict) and "replay" in item:
@@ -149,8 +164,61 @@ class Folder:
                     continue
                 owners[0]["samples"].append(sample)
 
+    def _read_sample_set(self, data: dict, where: str) -> None:
+        """A set of samples for the folder's own Wazuh rule files: one object whose lists are named for
+        what each line must do. Every entry names the rule and level exactly, so `kind` is only a note."""
+        unknown = sorted(k for k, v in data.items() if isinstance(v, list) and k not in SET_PARTS)
+        if unknown:
+            self.problems.append(f"{where}: a set of samples holds {', '.join(SET_PARTS)}; it also holds {', '.join(unknown)}")
+        rule_file = str(data.get("rule_file") or "")
+        for part in SET_PARTS:
+            for number, item in enumerate(data.get(part) or [], 1):
+                label = f"{where}, {part} {number}"
+                if not isinstance(item, dict):
+                    self.problems.append(f"{label}: is not a set of fields")
+                    continue
+                note = str(item.get("name") or item.get("note") or "")
+                silent = part == "silent"
+                if not silent and not (str(item.get("rule", "")).isdigit() and str(item.get("level", "")).isdigit()):
+                    self.problems.append(f"{label}: needs the rule and the level it must reach")
+                    continue
+                expect: dict = {"rule": "none", "level": 0} if silent else {"rule": str(item["rule"]), "level": int(item["level"])}
+                if part == "syscheck":
+                    if not all(k in item for k in ("agent", "sid", "file", "changed_attributes")):
+                        self.problems.append(f"{label}: a file-integrity event needs agent, sid, file and changed_attributes")
+                        continue
+                    line = json.dumps({"sid": item["sid"], "agent": item["agent"], "file": item["file"],
+                                       "changed_attributes": item["changed_attributes"], "size_before": item.get("size_before")})
+                    expect["via"] = "syscheck"
+                elif part == "rootcheck":
+                    if "agent" not in item or "full_log" not in item:
+                        self.problems.append(f"{label}: a rootcheck event needs agent and full_log")
+                        continue
+                    line = str(item["full_log"])
+                    expect.update({"via": "rootcheck", "agent": item["agent"], "sid": item.get("sid", 510)})
+                else:
+                    if not isinstance(item.get("line"), str):
+                        self.problems.append(f"{label}: needs line")
+                        continue
+                    line = item["line"]
+                    expect["via"] = "logtest"
+                sample = {"rule_file": rule_file, "kind": "neighbor", "line": line, "expect": expect, "note": note, "where": label}
+                if part == "bursts":
+                    count = item.get("count")
+                    if not isinstance(count, int) or not 2 <= count <= 5000:
+                        self.problems.append(f"{label}: a burst needs count, from 2 to 5000")
+                        continue
+                    # The same line `count` times in one session of the tester. The last must reach the
+                    # rule, and the one before it must not: the rule fires on its count, not one short.
+                    sample["burst"] = True
+                    lead = {**sample, "expect": {"via": "logtest", "any": True}}
+                    short = {**sample, "expect": {"via": "logtest", "not_rule": str(item["rule"])}}
+                    self.rule_samples += [lead] * (count - 2) + [short]
+                self.rule_samples.append(sample)
+
     def _read_rules(self) -> None:
-        wanted = {"falco": (".yaml", ".yml"), "wazuh": (".xml",), "crowdsec/scenarios": (".yaml", ".yml")}
+        wanted = {"falco": (".yaml", ".yml"), "wazuh": (".xml",), "crowdsec/scenarios": (".yaml", ".yml"),
+                  "crowdsec/whitelists": (".yaml", ".yml"), "crowdsec/acquis": (".yaml", ".yml")}
         base = self.root / "rules"
         for folder, endings in wanted.items():
             for path in sorted((base / folder).iterdir()) if (base / folder).is_dir() else []:
@@ -168,6 +236,12 @@ class Folder:
             relative = path.relative_to(base)
             if not path.is_file() or path.name.startswith(".") or any(str(relative.parent) == folder for folder in wanted):
                 continue
+            if str(relative) == "crowdsec/profiles.yaml":
+                try:
+                    self.rules["crowdsec/profiles.yaml"] = path.read_text()
+                except OSError as error:
+                    self.problems.append(f"rules/{relative}: cannot be read: {error}")
+                continue
             if str(relative.parent) == "scan":
                 # The scanner's own rules. They are not installed into a detector: the scan profile mounts
                 # this folder and reads them itself, and leaves out, by name, any its engine cannot load.
@@ -176,10 +250,13 @@ class Folder:
                 else:
                     self.problems.append(f"rules/{relative}: a rule file here ends in .yaml or .yml and has a plain name")
                 continue
-            self.problems.append(f"rules/{relative}: is not in rules/falco, rules/wazuh, rules/crowdsec/scenarios or rules/scan, so nothing reads it")
+            self.problems.append(f"rules/{relative}: is not in rules/falco, rules/wazuh, rules/scan, or rules/crowdsec "
+                                 "(scenarios, whitelists, acquis, profiles.yaml), so nothing reads it")
         names = {name.split("/", 1)[1] for name in self.rules if name.startswith("wazuh/")}
+        if self.rule_samples and not names:
+            self.problems.append("samples/: there are samples for Wazuh rule files and no file in rules/wazuh/")
         for sample in self.rule_samples:
-            if sample["rule_file"] not in names:
+            if sample["rule_file"] and sample["rule_file"] not in names:
                 self.problems.append(f"{sample['where']}: names the rule file {sample['rule_file']!r}, which is not in rules/wazuh/")
 
     def _read_hooks(self) -> None:
@@ -208,9 +285,14 @@ class Folder:
                                                              "timeout": int(hook.get("timeout") or 10)})
 
     # ---- what it adds to a rendered set ------------------------------------------------------
-    def add_rules(self, rendered: dict[str, str]) -> dict[str, str]:
-        """The rendered files with the consumer's rule files beside them, where each detector reads."""
+    def add_rules(self, rendered: dict[str, str], floors: dict[int, str] | None = None) -> dict[str, str]:
+        """The rendered files with the consumer's rule files beside them, where each detector reads.
+        `floors` are the Wazuh rule numbers of the floors, with their titles. A floor's number never
+        moves, because the response ladder trips on it: a rule of theirs with a floor's number is the
+        floor itself (a product that ran these rules before), so the floor stands in its place and
+        their copy is left out. `stood_in` names each one, for the proof."""
         files = dict(rendered)
+        self.stood_in = []
         groups = []
         for name, text in sorted(self.rules.items()):
             folder, base = name.rsplit("/", 1)
@@ -219,15 +301,62 @@ class Folder:
                 files[f"falco/consumer_{stem}.yaml"] = text
             elif folder == "crowdsec/scenarios":
                 files[f"crowdsec/scenarios/aegis-consumer-{stem}.yaml"] = text
+            elif folder == "crowdsec/whitelists":
+                files[f"crowdsec/parsers/s02-enrich/aegis-consumer-{stem}.yaml"] = text
+            elif folder == "crowdsec/acquis":
+                files[f"crowdsec/acquis.d/aegis-consumer-{stem}.yaml"] = text
+            elif name == "crowdsec/profiles.yaml":
+                files["crowdsec/profiles.yaml"] = text          # theirs, in place of the rendered profiles
             else:
+                for number, title in sorted((floors or {}).items()):
+                    text, cut = re.subn(rf'[ \t]*<rule\b[^>]*\bid="{number}"[^>]*>.*?</rule>[ \t]*\n?', "", text, flags=re.S)
+                    if cut:
+                        self.stood_in.append(f"rules/wazuh/{base} rule {number} is the floor \"{title}\"; the floor stands in its place")
                 groups.append(f"<!-- From the consumer's own rules/wazuh/{base}. -->\n{text.strip()}\n")
         if groups and "wazuh/local_rules.xml" in files:
             files["wazuh/local_rules.xml"] = files["wazuh/local_rules.xml"].rstrip("\n") + "\n\n" + "\n".join(groups)
         return dict(sorted(files.items()))
 
+    def wazuh_ids(self) -> set[int]:
+        """Every rule id the folder's own Wazuh rule files use (a file that does not parse gives none)."""
+        found: set[int] = set()
+        for name, text in self.rules.items():
+            if name.startswith("wazuh/"):
+                found |= {int(n) for n in re.findall(r'<rule\b[^>]*\bid="(\d+)"', text)}
+        return found
+
     def logtest_pairs(self) -> list[tuple[dict, dict]]:
         """Their rule files' samples, in the shape the Wazuh tester's pairs take."""
-        return [({"slug": f"rules/wazuh/{s['rule_file']}", "detector": "wazuh", "rule_file": True}, s) for s in self.rule_samples]
+        return [self._pair(s) for s in self.rule_samples if s["expect"].get("via", "logtest") == "logtest"]
+
+    def offline_pairs(self) -> list[tuple[dict, dict]]:
+        """Their file-integrity and rootcheck samples, which the tester cannot take."""
+        return [self._pair(s) for s in self.rule_samples if s["expect"].get("via", "logtest") != "logtest"]
+
+    @staticmethod
+    def _pair(sample: dict) -> tuple[dict, dict]:
+        named = f"rules/wazuh/{sample['rule_file']}" if sample["rule_file"] else sample["where"]
+        return {"slug": named, "detector": "wazuh", "rule_file": True}, sample
+
+    def changes(self) -> list[str]:
+        """Every change the folder's Falco files make to a rule, macro or list they do not define, by
+        name. The proof prints them: an override is allowed, and it is never unseen."""
+        from tune import prove
+        parsed, defined, out = {}, set(), []
+        for name, text in sorted(self.rules.items()):
+            if name.startswith("falco/"):
+                try:
+                    parsed[name] = [i for i in (prove.load_falco(text) or []) if isinstance(i, dict)]
+                except yaml.YAMLError:
+                    continue
+                defined |= {(k, str(i[k])) for i in parsed[name] for k in ("rule", "macro", "list")
+                            if k in i and not i.get("append") and "override" not in i and ("condition" in i or "items" in i)}
+        for name, items in parsed.items():
+            for item in items:
+                kind = next((k for k in ("rule", "macro", "list") if k in item), None)
+                if kind and (item.get("append") or "override" in item) and (kind, str(item[kind])) not in defined:
+                    out.append(f"rules/{name} changes the {kind} \"{item[kind]}\"")
+        return out
 
 
 # ---- the floors, for rule files ---------------------------------------------------------------
@@ -257,7 +386,7 @@ def check_rules(folder: Folder, lessons: list[dict], wazuh_ids: dict[str, int] |
             continue
         for item in parsed[name]:
             for kind in defined:
-                if kind in item and not item.get("append") and "override" not in item:
+                if kind in item and not item.get("append") and "override" not in item and ("condition" in item or "items" in item):
                     defined[kind].add(str(item[kind]))
     for name, items in parsed.items():
         for item in items:
@@ -265,10 +394,9 @@ def check_rules(folder: Folder, lessons: list[dict], wazuh_ids: dict[str, int] |
             if kind is None:
                 continue
             mine = str(item[kind]) in defined[kind]
-            if (item.get("append") or "override" in item) and not mine:
-                out.append(f"rules/{name}: changes the {kind} \"{item[kind]}\", which this folder does not define. A rule "
-                           "file adds rules; quieting one that exists is a lesson, with its reason and samples.")
-            elif kind == "rule" and item.get("enabled") is False and set(item) <= {"rule", "enabled"}:
+            # An appended condition or an override of a stock rule is allowed, and named in the proof
+            # (Folder.changes). Switching a rule off is not: that is a lesson, with its reason.
+            if kind == "rule" and item.get("enabled") is False and not mine:
                 out.append(f"rules/{name}: switches off the rule \"{item['rule']}\". Switching a rule off is a lesson.")
     # Wazuh: ids in the consumer's range, nothing overwritten, and no child of a floor below the floor's level.
     # Our rules are tried before a consumer's (theirs are appended), so a child of a floor's PARENT
@@ -291,7 +419,7 @@ def check_rules(folder: Folder, lessons: list[dict], wazuh_ids: dict[str, int] |
             level = int(rule.get("level", "0")) if rule.get("level", "0").isdigit() else 0
             if not rid.isdigit() or not CONSUMER_IDS[0] <= int(rid) <= CONSUMER_IDS[1]:
                 out.append(f"rules/{name}: rule id {rid or '(none)'} is outside {CONSUMER_IDS[0]} to {CONSUMER_IDS[1]}, "
-                           "the range kept for a consumer's own rules")
+                           "the range Wazuh keeps for custom rules")
             elif rid in seen:
                 out.append(f"rules/{name}: rule id {rid} is already used in rules/{seen[rid]}")
             else:
@@ -315,10 +443,22 @@ def check_rules(folder: Folder, lessons: list[dict], wazuh_ids: dict[str, int] |
             out.append(f"rules/{name}: does not parse: {str(error).splitlines()[0][:160]}")
             continue
         for doc in docs:
-            if not isinstance(doc, dict) or not doc.get("name") or not doc.get("type"):
-                out.append(f"rules/{name}: a scenario needs a name and a type")
-            elif "whitelist" in doc:
-                out.append(f"rules/{name}: trusts requests (a whitelist). Trust is a lesson, with its samples.")
+            if not isinstance(doc, dict):
+                out.append(f"rules/{name}: is not a set of fields")
+            elif name.startswith("crowdsec/scenarios/"):
+                if not doc.get("name") or not doc.get("type"):
+                    out.append(f"rules/{name}: a scenario needs a name and a type")
+                elif "whitelist" in doc:
+                    out.append(f"rules/{name}: trusts requests (a whitelist). A whitelist goes in rules/crowdsec/whitelists/.")
+            elif name.startswith("crowdsec/whitelists/"):
+                if not (doc.get("name") and doc.get("filter") and isinstance(doc.get("whitelist"), dict)):
+                    out.append(f"rules/{name}: a whitelist needs a name, a filter and a whitelist")
+            elif name == "crowdsec/profiles.yaml":
+                if not (doc.get("name") and doc.get("decisions")):
+                    out.append(f"rules/{name}: a profile needs a name and decisions")
+            elif name.startswith("crowdsec/acquis/"):
+                if not (doc.get("labels") or doc.get("source")):
+                    out.append(f"rules/{name}: an acquisition needs a source or labels")
     return out
 
 
@@ -326,7 +466,11 @@ def floor_check(folder: Folder, lessons: list[dict], wazuh_ids: dict[str, int] |
     problems = folder.problems + check_rules(folder, lessons, wazuh_ids)
     return {"name": "floor:consumer-folder", "ok": not problems,
             "detail": " ".join(problems) if problems else
-            f"The consumer's folder is well formed and its {len(folder.rules)} rule files quiet nothing they did not define"}
+            f"The consumer's folder is well formed. Its {len(folder.rules)} rule files switch nothing off and touch no "
+            "floor" + (f"; they change {len(folder.changes())} stock rules, macros or lists: " + "; ".join(folder.changes())
+                       if folder.changes() else "") + ("; " + "; ".join(folder.stood_in) if folder.stood_in else "")
+            + (f"; {len(folder.aside)} lessons of ours stand aside for their rules of the same number: " + ", ".join(folder.aside)
+               if folder.aside else "")}
 
 
 def starter_lessons() -> list[dict]:
