@@ -202,6 +202,12 @@ def test_crowdsec_whitelists_profiles_and_acquisition_files_have_a_place_and_are
     (folder / "rules/crowdsec/acquis/web.yaml").write_text("filenames: [/var/log/nginx/access.log]\nlabels: {type: nginx}\n")
     read = consumer.Folder(folder)
     assert not read.problems and refusals(folder)["ok"]
+    (folder / "rules/crowdsec/whitelists/office.yaml").write_text(
+        "name: product/office\nfilter: \"evt.Meta.service == 'http'\"\nwhitelist: {reason: ours, cidr: [203.0.113.0/24]}\n")
+    read = consumer.Folder(folder)
+    from tune import prove as proofs
+    loads = proofs.prove_crowdsec_yaml(read.add_rules({}))          # a whitelist by range is a whitelist too
+    assert loads["ok"], loads["detail"]
     files = read.add_rules({"crowdsec/profiles.yaml": "name: rendered\ndecisions: []\n"})
     assert files["crowdsec/profiles.yaml"].startswith("name: mine")
     assert "crowdsec/parsers/s02-enrich/aegis-consumer-monitor.yaml" in files and "crowdsec/acquis.d/aegis-consumer-web.yaml" in files
@@ -211,9 +217,18 @@ def test_the_folders_own_settings_name_its_hosts_and_folders_and_the_rules_follo
     """The floors are written for a data server called data that keeps its data in /mnt/aegis-data. A
     product whose server and folder have other names says so once, in settings.yaml."""
     cfg = render.merged_settings({"hosts": {"data": "db-1"}, "data_dir": "/srv/data", "product_dir": "/opt/product"})
-    rules = render.render_all(consumer.starter_lessons(), cfg)["wazuh/local_rules.xml"]
-    assert "/srv/data/vault/secrets" in rules and "/mnt/aegis-data" not in rules and "/opt/aegisforge" not in rules
+    theirs = render.localized(consumer.starter_lessons(), cfg)
+    files = render.render_all(theirs, cfg)
+    assert "/srv/data/vault/secrets" in files["wazuh/local_rules.xml"]
+    everything = "".join(files.values()) + __import__("json").dumps(theirs)
+    assert "/mnt/aegis-data" not in everything and "/opt/aegisforge" not in everything     # every detector, and the samples
+    assert render.localized(consumer.starter_lessons(), None) == consumer.starter_lessons()
     assert "/mnt/aegis-data" in render.render_all(consumer.starter_lessons(), None)["wazuh/local_rules.xml"]
+    import datetime
+    dated = [{"origin": "starter", "reason": "under /opt/aegisforge", "updated_at": datetime.datetime(2026, 12, 22)}]
+    assert render.localized(dated, cfg) == [{**dated[0], "reason": "under /opt/product"}]   # a row from the tables, dates and all
+    mine = [{"origin": "consumer", "reason": "we keep /opt/aegisforge as a name"}]
+    assert render.localized(mine, cfg) == mine                                             # a consumer's own words are theirs
     (folder / "settings.yaml").write_text("hosts: {data: db-1}\ndata_dir: /srv/data\nproduct_dir: /opt/product\n")
     code, out = prove(folder, capsys)
     assert code == 0, out

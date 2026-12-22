@@ -60,6 +60,24 @@ def in_data_dir(text: str, settings: dict) -> str:
     return text
 
 
+def localized(lessons: list[dict], settings: dict | None) -> list[dict]:
+    """The lessons that are not the consumer's own, with the two default folders named as this product
+    names them: in what each matches, in its samples and in its reason. Done once, before anything is
+    rendered or replayed, so every detector's rules and every sample follow together."""
+    cfg = merged_settings(settings)
+    if in_data_dir(DATA_DIR + PRODUCT_DIR, cfg) == DATA_DIR + PRODUCT_DIR:
+        return lessons
+    def walk(value):       # a lesson read from the tables may hold dates, so only its text is touched
+        if isinstance(value, str):
+            return in_data_dir(value, cfg)
+        if isinstance(value, dict):
+            return {key: walk(item) for key, item in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [walk(item) for item in value]
+        return value
+    return [lesson if lesson.get("origin") == "consumer" else walk(lesson) for lesson in lessons]
+
+
 def merged_settings(settings: dict | None) -> dict:
     out = json.loads(json.dumps(DEFAULT_SETTINGS))
     for key, value in (settings or {}).items():
@@ -521,8 +539,6 @@ def render_all(lessons: list[dict], settings: dict | None = None) -> dict[str, s
     files: dict[str, str] = {}
     for render in (render_falco, render_crowdsec, render_wazuh):
         files.update(render(lessons, settings))
-    cfg = merged_settings(settings)
-    files["wazuh/local_rules.xml"] = in_data_dir(files["wazuh/local_rules.xml"], cfg)
     return dict(sorted(files.items()))
 
 
