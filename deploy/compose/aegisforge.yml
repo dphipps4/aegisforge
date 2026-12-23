@@ -491,6 +491,9 @@ services:
     restart: "no"
     mem_limit: 64m
     network_mode: none
+    # The host's own process numbers. Without them the host's systemd does not answer a program in a
+    # container ("Failed to connect to bus: No data available", measured 2026-12-22 on Ubuntu 24.04).
+    pid: host
     entrypoint: ["/usr/local/bin/ladder-install"]
     environment:
       # Used only when neither your folder nor the host has a ladder.conf yet.

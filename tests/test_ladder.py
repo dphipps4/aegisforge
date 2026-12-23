@@ -82,6 +82,8 @@ def test_block_keeps_the_products_database_path_and_drops_the_rest_of_the_privat
     assert sum("-j DROP" in c for c in rules) == 1          # only the private network is cut
     assert any(c == "iptables -I FORWARD 1 -j AEGIS_BLOCK" for c in box.calls()) or \
         any(c == "iptables -C FORWARD -j AEGIS_BLOCK" for c in box.calls())
+    # Docker rewrites the top of FORWARD when it starts; the chain it never rewrites is blocked too.
+    assert any(c in ("iptables -I DOCKER-USER 1 -j AEGIS_BLOCK", "iptables -C DOCKER-USER -j AEGIS_BLOCK") for c in box.calls())
 
 
 def test_read_only_moves_the_login_from_the_writing_group_to_the_reading_group(box):

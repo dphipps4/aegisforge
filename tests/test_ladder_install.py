@@ -118,6 +118,7 @@ def test_the_ladder_profile_is_one_run_once_service_that_is_never_on_by_default(
     service = COMPOSE["services"]["ladder-install"]
     assert service["profiles"] == ["ladder"] and service["restart"] == "no" and service["network_mode"] == "none"
     assert "/:/host" in service["volumes"]
+    assert service["pid"] == "host", "without it the host's systemd does not answer the installer"
     assert service["image"] == COMPOSE["services"]["wazuh-agent"]["image"], "the ladder ships in the agent's image: no new package"
     others = [name for name, s in COMPOSE["services"].items() if name != "ladder-install" and "/:/host" in (s.get("volumes") or [])]
     assert others == [], "only the installer mounts the host's root"
