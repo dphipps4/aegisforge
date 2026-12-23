@@ -170,6 +170,11 @@ services:
       - ${AEGIS_WATCHED_ETC:-/etc}:/host/etc:ro
       # What it forwards: Falco's alerts on this host.
       - aegis-falco-log:/var/log/aegisforge:ro
+      # Where it asks the host for the response ladder, by leaving one empty file. On the data
+      # server, after the ladder profile has installed the ladder, set AEGIS_LADDER_TRIGGER to
+      # /var/lib/aegisforge/ladder-trigger. Left unset it is a volume nobody watches, so on every
+      # other host a floor rule alerts and nothing is shut.
+      - ${AEGIS_LADDER_TRIGGER:-aegis-ladder-trigger}:/var/lib/aegisforge/ladder-trigger
 
   # ==== edge: every host with a web server =======================================================
   crowdsec-agent:
@@ -471,6 +476,33 @@ services:
       rules-init:
         condition: service_completed_successfully
 
+  # ==== ladder: once, on the data server =========================================================
+  ladder-install:
+    profiles: [ladder]
+    # Places the response ladder ON THE HOST and exits (deploy/images/ladder-install.sh):
+    #   docker compose --profile ladder run --rm ladder-install            install
+    #   docker compose --profile ladder run --rm ladder-install remove     release and take it out
+    # The ladder is a program of the host, not a container: it edits the host's firewall, arms the
+    # host's own timer, and must still release while Docker restarts. docs/ladder.md says what it does.
+    #
+    # A PROFILE OF ITS OWN, never on by default: it writes to the host. It mounts the host's root and
+    # speaks to the host's systemd, and it is gone when it has finished. For Linux hosts with systemd.
+    image: ${AEGIS_IMAGE_WAZUH_AGENT:-ghcr.io/dphipps4/aegisforge/wazuh-agent:${AEGIS_VERSION:-edge}}
+    restart: "no"
+    mem_limit: 64m
+    network_mode: none
+    entrypoint: ["/usr/local/bin/ladder-install"]
+    environment:
+      # Used only when neither your folder nor the host has a ladder.conf yet.
+      AEGIS_LADDER_SERVER: ${AEGIS_LADDER_SERVER:-data}
+      AEGIS_LADDER_PRIVATE_CIDR: ${AEGIS_LADDER_PRIVATE_CIDR:-10.0.0.0/16}
+      AEGIS_LADDER_INTAKE_URL: ${AEGIS_LADDER_INTAKE_URL:-http://127.0.0.1:8480}
+    volumes:
+      - *secrets-mount
+      - /:/host
+      # YOUR OWN FOLDER: its ladder.conf, when it has one, is the ladder's settings.
+      - ${AEGIS_CONFIG:-aegis-config}:/config:ro
+
   # ==== ban: every Linux host that should refuse a banned address ================================
   bouncer:
     profiles: [ban]
@@ -615,6 +647,7 @@ volumes:
   aegis-watch:
   aegis-vault-audit:
   aegis-watched-deploy:
+  aegis-ladder-trigger:
   aegis-falco-log:
   aegis-rules:
   aegis-verdicts:

@@ -20,6 +20,7 @@ their repository; nothing in it is a secret.
     rules/crowdsec/notifications/*.yaml   their own notifiers, for a profile of theirs to name (files only)
     rules/scan/*.yaml          their own rules for the scanner (semgrep's format); only the scanner reads them
     hooks.yaml                 what the response ladder calls on trip and on release
+    ladder.conf                the response ladder's settings on the data server: KEY=VALUE lines, never executed
 
 A rule file brings what is theirs, including what they ran before they met AegisForge: their rule
 numbers, their appended conditions and overrides of stock Falco rules, their whitelists. Every change
@@ -73,6 +74,7 @@ class Folder:
         self._read_samples()
         self._read_rules()
         self._read_hooks()
+        self._read_ladder()
 
     # ---- reading ------------------------------------------------------------------------------
     def _load(self, path: Path):
@@ -279,6 +281,16 @@ class Folder:
                     self.problems.append(f"rules/crowdsec/profiles.yaml: the profile {profile.get('name')!r} names the notifier "
                                          f"{notifier!r}, which CrowdSec would not have: ours is {OUR_NOTIFIER!r}, and your own "
                                          "go in rules/crowdsec/notifications/")
+
+    def _read_ladder(self) -> None:
+        """The ladder reads its settings as KEY=VALUE lines and runs none of them (ladder/aegis-ladder).
+        A line of any other form would be skipped in silence there, so it is named here."""
+        path = self.root / "ladder.conf"
+        if not path.is_file():
+            return
+        for number, line in enumerate(path.read_text().splitlines(), 1):
+            if line.strip() and not line.lstrip().startswith("#") and not re.fullmatch(r"[A-Z][A-Z0-9_]*=.*", line):
+                self.problems.append(f"ladder.conf, line {number}: is not NAME=value, so the ladder would not read it")
 
     def _read_hooks(self) -> None:
         path = self.root / "hooks.yaml"

@@ -146,6 +146,7 @@ with its default, and a test keeps this page and that file the same.
 | `core` | the Wazuh manager, the CrowdSec engine, alert intake | one host |
 | `tune` | the tuning script, run when asked and never resident | the core host |
 | `pull` | the puller of signed rules | every host that is not the core host |
+| `ladder` | places the response ladder on the host and exits: `docker compose --profile ladder run --rm ladder-install` | the data server, once, and again after a new version. Never on by default: it writes to the host |
 | `ban` | CrowdSec's firewall bouncer, which makes the host's firewall refuse a banned address | every Linux host that should enforce bans. Never on by default: it changes the host's firewall |
 | `scan` | [the scanner](scan.md) | optional |
 | `watch` | the watches on Vault and on drift | optional |
@@ -198,6 +199,7 @@ tuning script as uid 10002.
 | `settings.yaml` | what your servers and folders are called: `hosts`, `data_dir`, `product_dir` |
 | `rules/scan/*.yaml` | your own rules for the scanner |
 | `hooks.yaml` | what the ladder calls in your product on a trip and on a release |
+| `ladder.conf` | the ladder's settings on the data server, as `NAME=value` lines: the private network it shuts, what stays open. The `ladder` profile puts it in place |
 
 A file placed anywhere else under `rules/` is named and refused.
 

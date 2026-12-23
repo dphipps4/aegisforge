@@ -216,6 +216,13 @@ def test_crowdsec_whitelists_profiles_and_acquisition_files_have_a_place_and_are
     assert "crowdsec/aegis-consumer-profiles.yaml" not in consumer.Folder(folder.parent / "nothing").add_rules({"crowdsec/profiles.yaml": "x"})
 
 
+def test_the_ladders_settings_are_name_value_lines_and_any_other_line_is_named(folder):
+    (folder / "ladder.conf").write_text("# the data server\nSERVER=data\nKEEP_OPEN=10.0.0.2:5432 10.0.0.3:5432\n\n")
+    assert not consumer.Folder(folder).problems
+    (folder / "ladder.conf").write_text("SERVER=data\nexport PRIVATE_CIDR=10.0.0.0/16\n")
+    assert consumer.Folder(folder).problems == ["ladder.conf, line 2: is not NAME=value, so the ladder would not read it"]
+
+
 def test_a_profile_may_name_our_notifier_or_one_of_the_products_own_and_no_other(folder):
     profile = folder / "rules/crowdsec/profiles.yaml"
     profile.write_text("name: mine\ndecisions: [{type: ban, duration: 4h}]\nnotifications: [aegis_intake]\n")
