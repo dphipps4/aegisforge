@@ -91,8 +91,9 @@ test_crowdsec() {
 
 # ---- placing ------------------------------------------------------------------------------------
 place_crowdsec() {     # $1 = a rendered crowdsec folder, $2 = a CrowdSec settings folder
-  # Ours are the files named aegis-*. Any of ours that is no longer rendered goes.
-  for part in parsers/s02-enrich scenarios; do
+  # Ours are the files named aegis-*. Any of ours that is no longer rendered goes. Beside the parsers
+  # and scenarios, a product's own acquisition files (which logs to read) and its own notifiers.
+  for part in parsers/s02-enrich scenarios acquis.d notifications; do
     mkdir -p "$2/$part"
     for old in "$2/$part"/aegis-*.yaml; do
       [ -e "$old" ] && rm -f "$old"
@@ -100,6 +101,16 @@ place_crowdsec() {     # $1 = a rendered crowdsec folder, $2 = a CrowdSec settin
     for new in "$1/$part"/aegis-*.yaml; do
       [ -e "$new" ] && cp "$new" "$2/$part/"
     done
+  done
+  # The remediation profiles: the product's own when its folder holds one, and otherwise ours, which
+  # the compose file places beside it (aegis-default-profiles.yaml). An agent has neither and keeps
+  # what its image came with: only the engine decides.
+  for from in "$1/aegis-consumer-profiles.yaml" "$2/aegis-default-profiles.yaml"; do
+    [ -s "$from" ] || continue
+    if [ "$(sha256sum < "$from")" != "$(cat "$2/profiles.yaml" 2>/dev/null | sha256sum)" ]; then
+      cp "$from" "$2/profiles.yaml.aegis" && mv "$2/profiles.yaml.aegis" "$2/profiles.yaml"
+    fi
+    break
   done
   return 0
 }
@@ -117,7 +128,7 @@ place_wazuh() {        # returns 0 when the live rules changed what the manager 
 }
 
 sum_of() {             # one checksum over our rendered CrowdSec files
-  ( cd "$rules/crowdsec" 2>/dev/null && find parsers scenarios -type f -name 'aegis-*.yaml' 2>/dev/null | sort | xargs cat 2>/dev/null ) | sha256sum | cut -d' ' -f1
+  ( cd "$rules/crowdsec" 2>/dev/null && find parsers scenarios acquis.d notifications aegis-consumer-profiles.yaml -type f -name 'aegis-*.yaml' 2>/dev/null | sort | xargs cat 2>/dev/null ) | sha256sum | cut -d' ' -f1
 }
 
 # ---- the two jobs -------------------------------------------------------------------------------

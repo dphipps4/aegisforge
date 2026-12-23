@@ -193,7 +193,8 @@ tuning script as uid 10002.
 | `rules/crowdsec/scenarios/*.yaml` | your own CrowdSec scenarios |
 | `rules/crowdsec/whitelists/*.yaml` | your own whitelist parsers: requests CrowdSec must never ban |
 | `rules/crowdsec/acquis/*.yaml` | your own acquisition files: which logs CrowdSec reads |
-| `rules/crowdsec/profiles.yaml` | your own remediation profiles, in place of the rendered ones |
+| `rules/crowdsec/profiles.yaml` | your own remediation profiles, in place of ours. A profile may name our notifier, `aegis_intake`, or one of yours |
+| `rules/crowdsec/notifications/*.yaml` | your own notifiers, of the type `file`, for a profile of yours to name |
 | `settings.yaml` | what your servers and folders are called: `hosts`, `data_dir`, `product_dir` |
 | `rules/scan/*.yaml` | your own rules for the scanner |
 | `hooks.yaml` | what the ladder calls in your product on a trip and on a release |

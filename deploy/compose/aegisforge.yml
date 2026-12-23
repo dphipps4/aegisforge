@@ -273,9 +273,10 @@ services:
     configs:
       - source: crowdsec-acquis-core
         target: /etc/crowdsec/acquis.yaml
-      # Remediation profiles and the notification to intake, placed over the image's own.
+      # Our remediation profiles, and the notification to intake. The start script puts the profiles
+      # in place as profiles.yaml, unless your folder holds rules/crowdsec/profiles.yaml: then yours.
       - source: crowdsec-profiles
-        target: /etc/crowdsec/profiles.yaml
+        target: /etc/crowdsec/aegis-default-profiles.yaml
       - source: crowdsec-notify-intake
         target: /etc/crowdsec/notifications/intake.yaml
     volumes:

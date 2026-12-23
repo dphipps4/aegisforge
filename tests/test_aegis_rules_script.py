@@ -138,6 +138,54 @@ def test_place_puts_the_live_crowdsec_rules_in_and_takes_retired_ones_out(box):
     assert (box / "crowdsec/scenarios/aegis-scenario.yaml").read_text() == "name: scenario\n"
 
 
+def test_place_puts_a_products_own_acquisition_files_and_notifiers_in_and_takes_retired_ones_out(box):
+    for part in ("acquis.d", "notifications"):
+        (box / "rules/crowdsec" / part).mkdir()
+        (box / "crowdsec" / part).mkdir()
+        (box / "crowdsec" / part / "aegis-consumer-retired.yaml").write_text("retired\n")
+        (box / "rules/crowdsec" / part / "aegis-consumer-mine.yaml").write_text(f"{part}: mine\n")
+    (box / "crowdsec/notifications/intake.yaml").write_text("name: aegis_intake\n")       # the compose file's own
+    assert run(box, "crowdsec", "place").returncode == 0
+    assert [p.name for p in (box / "crowdsec/acquis.d").iterdir()] == ["aegis-consumer-mine.yaml"]
+    assert sorted(p.name for p in (box / "crowdsec/notifications").iterdir()) == ["aegis-consumer-mine.yaml", "intake.yaml"]
+
+
+def test_the_engine_gets_the_products_own_profiles_when_there_are_some_and_ours_otherwise(box):
+    live = box / "crowdsec/profiles.yaml"
+    (box / "crowdsec/aegis-default-profiles.yaml").write_text("name: ours\n")
+    live.write_text("")                                         # what an earlier version's mount left behind
+    assert run(box, "crowdsec", "place").returncode == 0
+    assert live.read_text() == "name: ours\n"
+    (box / "rules/crowdsec/aegis-consumer-profiles.yaml").write_text("name: theirs\n")
+    run(box, "crowdsec", "place")
+    assert live.read_text() == "name: theirs\n"
+    (box / "rules/crowdsec/aegis-consumer-profiles.yaml").unlink()          # they took theirs out again
+    run(box, "crowdsec", "place")
+    assert live.read_text() == "name: ours\n"
+
+
+def test_an_agent_keeps_the_profiles_its_image_came_with(box):
+    (box / "crowdsec/profiles.yaml").write_text("name: the image's\n")
+    run(box, "crowdsec", "place")
+    assert (box / "crowdsec/profiles.yaml").read_text() == "name: the image's\n"
+
+
+def test_a_changed_profile_or_acquisition_file_makes_crowdsec_read_its_rules_again(box):
+    stand_in(box, "bin", "pidof", "echo 4242\n")
+    stand_in(box, "bin", "kill", f'echo "$*" >> {box}/signals\n')
+    script = SCRIPT.read_text()
+    assert "kill -HUP" in script
+    sums = []
+    for path, text in (("scenarios/aegis-a.yaml", "a\n"), ("acquis.d/aegis-consumer-web.yaml", "b\n"),
+                       ("notifications/aegis-consumer-file.yaml", "c\n"), ("aegis-consumer-profiles.yaml", "d\n")):
+        (box / "rules/crowdsec" / path).parent.mkdir(parents=True, exist_ok=True)
+        (box / "rules/crowdsec" / path).write_text(text)
+        probe = subprocess.run(["sh", "-c", script.split("sum_of() {", 1)[1].split("\n}", 1)[0].split("\n", 1)[1]],
+                               capture_output=True, text=True, env={"PATH": os.environ["PATH"], "rules": str(box / "rules")})
+        sums.append(probe.stdout.strip())
+    assert len(set(sums)) == 4, "a kind of file changed and the checksum did not, so CrowdSec would never be told"
+
+
 def test_the_manager_loads_changed_rules_once_its_daemons_are_up_and_restarts_only_then(box):
     stand_in(box, "ossec/bin", "wazuh-control", f'echo "$1" >> {box}/control\n')
     (box / "rules/wazuh/local_rules.xml").write_text("<group name='live'/>\n")
