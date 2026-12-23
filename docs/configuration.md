@@ -130,13 +130,18 @@ The first starts everything of a laptop, and the indexer and the dashboard with 
 the dashboard's containers and the certificate maker's; their state stays in the volumes below.
 
 Start the index with the manager, or restart the manager once after it: the manager finds the
-indexer by its name when it starts. State lives in three named volumes: `aegis-wazuh-indexer`
-(the alerts), `aegis-wazuh-dashboard` (the dashboard's settings) and `aegis-tls` (the certificates).
-To remove all state, remove those three volumes (`docker volume rm`); to make fresh certificates,
-remove the folder `wazuh` in `aegis-tls` and start again. The indexer's and dashboard's passwords are
-the ones the images ship with until you change them; `wazuh-dashboard.env` and `wazuh-manager.env`
-in the secrets folder (`INDEXER_PASSWORD`, `DASHBOARD_PASSWORD`, `API_PASSWORD`) tell each program
-the ones you set.
+indexer by its name when it starts. State lives in four named volumes: `aegis-wazuh-indexer`
+(the alerts), `aegis-wazuh-dashboard` (the dashboard's settings) `aegis-tls` (the certificates) and
+`aegis-wazuh-indexer-certs` (the indexer's copy of its own).
+To remove all state, remove those four volumes (`docker volume rm`); to make fresh certificates,
+remove the folder `wazuh` in `aegis-tls` and start again.
+
+**One password to set before the first start.** The manager sends the index nothing until
+`wazuh-manager.env` in the secrets folder holds `INDEXER_PASSWORD`. Out of the box the indexer's
+password is the one its image ships with, `admin`, which everybody knows: the dashboard is published
+on loopback only for that reason. Change it before you publish it anywhere else, and put the new
+ones in `wazuh-manager.env` and `wazuh-dashboard.env` (`INDEXER_PASSWORD`, `DASHBOARD_PASSWORD`,
+`API_PASSWORD`).
 
 | Variable | Default | What it is |
 |---|---|---|

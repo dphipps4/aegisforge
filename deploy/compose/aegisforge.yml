@@ -282,6 +282,7 @@ services:
         target: /aegis-certs.sh
     volumes:
       - ${AEGIS_TLS:-aegis-tls}:/etc/aegisforge/tls
+      - aegis-wazuh-indexer-certs:/indexer-certs
 
   wazuh-indexer:
     profiles: [index]
@@ -311,13 +312,10 @@ services:
         target: /usr/share/wazuh-indexer/config/opensearch.yml
     volumes:
       - aegis-wazuh-indexer:/var/lib/wazuh-indexer
-      # Only the folder wazuh of the certificate volume, and where the indexer's own settings
-      # look: its Java security manager refuses a file outside its config folder.
-      - type: volume
-        source: ${AEGIS_TLS:-aegis-tls}
-        target: /usr/share/wazuh-indexer/config/certs
-        read_only: true
-        volume: { subpath: wazuh }
+      # A copy of its own files, which wazuh-certs-init puts there at each start, and where the
+      # indexer's own settings look: its Java security manager refuses a file outside its config
+      # folder. A copy, because AEGIS_TLS may be a named volume or a folder of the host.
+      - aegis-wazuh-indexer-certs:/usr/share/wazuh-indexer/config/certs:ro
     networks:
       default:
         aliases: [wazuh.indexer]
@@ -692,7 +690,9 @@ configs:
       for f in root-ca.pem wazuh.indexer.pem wazuh.indexer-key.pem admin.pem admin-key.pem wazuh.manager.pem wazuh.manager-key.pem wazuh.dashboard.pem wazuh.dashboard-key.pem; do
         [ -s "$$f" ] || missing=1
       done
-      if [ "$$missing" = 0 ]; then echo "aegis: the Wazuh certificates are there; leaving them"; exit 0; fi
+      # The indexer reads a copy of the five files that are its own.
+      copy() { for f in root-ca.pem wazuh.indexer.pem wazuh.indexer-key.pem admin.pem admin-key.pem; do install -m 0440 -o 1000 -g 1000 "$$d/$$f" /indexer-certs/; done; }
+      if [ "$$missing" = 0 ]; then copy; echo "aegis: the Wazuh certificates are there; leaving them"; exit 0; fi
       w=$$(mktemp -d)
       trap 'rm -rf "$$w"' EXIT
       subject=/C=US/L=California/O=Wazuh/OU=Wazuh
@@ -713,6 +713,7 @@ configs:
         install -m 0440 -o 1000 -g 1000 "$$w/$$f.pem" "$$w/$$f-key.pem" "$$d/"
       done
       install -m 0444 -o 1000 -g 1000 "$$w/root-ca.pem" "$$d/"
+      copy
       echo "aegis: made the Wazuh certificates in $$d"
   wazuh-indexer-config:
     content: |
@@ -844,6 +845,7 @@ volumes:
   aegis-wazuh-logs:
   aegis-wazuh-filebeat:
   aegis-wazuh-indexer:
+  aegis-wazuh-indexer-certs:
   aegis-wazuh-dashboard:
   aegis-crowdsec-agent-data:
   aegis-crowdsec-data:

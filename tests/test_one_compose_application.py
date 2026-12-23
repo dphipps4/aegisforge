@@ -463,8 +463,11 @@ def test_the_indexer_reads_its_certificates_where_its_java_security_manager_allo
     import yaml
     services = config(profiles=("index",))["services"]
     settings = yaml.safe_load(config(profiles=("index",))["configs"]["wazuh-indexer-config"]["content"])
-    mount = next(v for v in services["wazuh-indexer"]["volumes"] if v["target"] == "/usr/share/wazuh-indexer/config/certs")
-    assert mount["read_only"] and mount["volume"]["subpath"] == "wazuh"
+    # A copy in a volume of its own: AEGIS_TLS may be a named volume or a folder of the host, and a
+    # mount of one folder inside it works only for a named volume.
+    indexer = yaml.safe_load(APP.read_text())["services"]["wazuh-indexer"]["volumes"]
+    assert "aegis-wazuh-indexer-certs:/usr/share/wazuh-indexer/config/certs:ro" in indexer
+    assert not any("AEGIS_TLS" in str(mount) for mount in indexer)
     for key, value in settings.items():
         if key.endswith("_filepath"):
             assert value.startswith("/usr/share/wazuh-indexer/config/certs/"), key
@@ -482,12 +485,15 @@ def test_the_certificate_script_makes_what_the_indexers_settings_name(tmp_path):
     block = text[text.index("  wazuh-certs-script:\n"):text.index("  wazuh-indexer-config:\n")]
     script = "\n".join(l[6:] for l in block.splitlines()[2:]).replace("$$", "$")
     # The script writes to /etc/aegisforge/tls and chowns to user 1000; run a copy aimed at a scratch folder.
-    script = script.replace("/etc/aegisforge/tls", str(tmp_path)).replace("install -m 0440 -o 1000 -g 1000", "install -m 0440").replace("install -m 0444 -o 1000 -g 1000", "install -m 0444")
+    (tmp_path / "copy").mkdir()
+    script = script.replace("/etc/aegisforge/tls", str(tmp_path)).replace("/indexer-certs", str(tmp_path / "copy")).replace("install -m 0440 -o 1000 -g 1000", "install -m 0440").replace("install -m 0444 -o 1000 -g 1000", "install -m 0444")
     path = tmp_path / "script.sh"
     path.write_text(script)
     done = subprocess.run(["bash", str(path)], capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
     folder = tmp_path / "wazuh"
+    copied = {"root-ca.pem", "wazuh.indexer.pem", "wazuh.indexer-key.pem", "admin.pem", "admin-key.pem"}
+    assert {p.name for p in (tmp_path / "copy").iterdir()} == copied, "the indexer gets its own five files and no other key"
     names = {"root-ca.pem", "wazuh.indexer.pem", "wazuh.indexer-key.pem", "admin.pem", "admin-key.pem",
              "wazuh.manager.pem", "wazuh.manager-key.pem", "wazuh.dashboard.pem", "wazuh.dashboard-key.pem"}
     assert {f.name for f in folder.iterdir()} == names, "and no key of the CA is left behind"
