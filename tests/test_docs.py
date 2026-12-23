@@ -245,8 +245,12 @@ def test_every_profile_the_application_has_is_on_the_configuration_page_and_ever
     import yaml
     page = (DOCS / "configuration.md").read_text()
     profiles = set()
+
+    class Compose(yaml.SafeLoader):
+        """Reads the tags Compose adds (!reset, !override) as the plain values they wrap."""
+    Compose.add_multi_constructor("!", lambda loader, suffix, node: loader.construct_sequence(node) if isinstance(node, yaml.SequenceNode) else loader.construct_mapping(node))
     for name in ("aegisforge.yml", "aegisforge.server.yml"):
-        for service in yaml.safe_load((ROOT / "deploy" / "compose" / name).read_text())["services"].values():
+        for service in yaml.load((ROOT / "deploy" / "compose" / name).read_text(), Loader=Compose)["services"].values():
             profiles |= set(service.get("profiles", []))
     assert all(f"`{p}`" in page for p in profiles), sorted(p for p in profiles if f"`{p}`" not in page)
     read = set(re.findall(r'get\("(AEGIS_[A-Z_]+)"', (ROOT / "ops" / "aegis_ops.py").read_text() + (ROOT / "ops" / "aegis_scan.py").read_text()))

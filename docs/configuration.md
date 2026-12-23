@@ -31,7 +31,7 @@ with its default, and a test keeps this page and that file the same.
 | `AEGIS_SECRETS` | `aegis-secrets` | The folder, or named volume, of secret files. Mounted read-only at `/run/aegisforge`. |
 | `AEGIS_SECRETS_ENV` | `/run/aegisforge/aegisforge.env` | An optional file of secret variables, for the console and the dashboard only. |
 | `AEGIS_TLS` | `aegis-tls` | Certificates: a named volume on a laptop, a folder on a server. |
-| `AEGIS_TLS_DIR` | `/etc/aegisforge/tls` | The same as a folder. Only the `vault`, `db` and `index` profiles read it. |
+| `AEGIS_TLS_DIR` | `/etc/aegisforge/tls` | The same as a folder. Only the `vault` and `db` profiles, and the `index` profile run from a checkout with your own certificates, read it. |
 | `AEGIS_CONFIG` | `./aegisforge` | Your own folder of lessons, samples, rule files and hooks. Unset: nothing of yours is added. A relative path is read from the folder of the included file. |
 | `AEGIS_HOST_NAME` | `host` | What this host is called in what a person is told. |
 | `AEGIS_VERSION` | `edge` | The released version the images are pulled at. `edge` is the newest release, candidate or final, and moves with each one: name a version to stay on exact bytes. A release resolves every image to a digest. |
@@ -62,7 +62,7 @@ with its default, and a test keeps this page and that file the same.
 |---|---|---|
 | `AEGIS_CROWDSEC_AGENTS` | `edge-agent` | Every edge agent's name, separated by spaces. The engine registers them by itself. |
 | `AEGIS_HOST_LOGS` | `/var/log` | The host's own log folder, for sign-ins to the host itself. |
-| `AEGIS_INDEXER_URL` | (empty) | Empty: no index. With the `index` profile, the indexer's address. |
+| `AEGIS_INDEXER_URL` | (empty) | Empty: the manager sends to the `index` profile's indexer when it is up, and nowhere when it is not. Set it only to send to an indexer of your own. |
 | `AEGIS_DB_NETWORK` | `aegisforge-db` | The name of the Docker network on which intake and the tuning script reach your Postgres. Add it to your Postgres container. |
 
 ### The `ban` profile, on every Linux host that should refuse a banned address
@@ -113,7 +113,37 @@ with its default, and a test keeps this page and that file the same.
 | `NTFY_BASE_URL` | `http://127.0.0.1:8090` | The address your phone uses for ntfy. It must match the phone app exactly. |
 | `NTFY_UPSTREAM_BASE_URL` | `https://ntfy.sh` | The relay that lets a self-hosted ntfy wake an iPhone. Empty turns it off. |
 
-### Server-grade profiles (`aegisforge.server.yml`): `console`, `db`, `index`
+### The `index` profile
+
+The Wazuh indexer and dashboard. They run from the published file alone: a first service
+(`wazuh-certs-init`) makes a CA and the indexer's, manager's, dashboard's and admin's certificates
+into the volume `aegis-tls`, folder `wazuh`, and leaves them as they are when all nine files are
+already there. The settings files are written into the file. The dashboard's password sign-in is
+the one it starts with; Google sign-in needs a checkout (see below).
+
+```sh
+docker compose --profile host --profile edge --profile core --profile index up -d
+docker compose --profile index down
+```
+
+The first starts everything of a laptop, and the indexer and the dashboard with it. The second removes the indexer's and
+the dashboard's containers and the certificate maker's; their state stays in the volumes below.
+
+Start the index with the manager, or restart the manager once after it: the manager finds the
+indexer by its name when it starts. State lives in three named volumes: `aegis-wazuh-indexer`
+(the alerts), `aegis-wazuh-dashboard` (the dashboard's settings) and `aegis-tls` (the certificates).
+To remove all state, remove those three volumes (`docker volume rm`); to make fresh certificates,
+remove the folder `wazuh` in `aegis-tls` and start again. The indexer's and dashboard's passwords are
+the ones the images ship with until you change them; `wazuh-dashboard.env` and `wazuh-manager.env`
+in the secrets folder (`INDEXER_PASSWORD`, `DASHBOARD_PASSWORD`, `API_PASSWORD`) tell each program
+the ones you set.
+
+| Variable | Default | What it is |
+|---|---|---|
+| `AEGIS_INDEXER_HEAP` | `1536m` | The indexer's Java heap. Its container may use twice that. Lower it on a small machine. |
+| `AEGIS_PORT_WAZUH_DASHBOARD` | `5601` | The dashboard's port, on `AEGIS_BIND_ADMIN`. |
+
+### Server-grade profiles (`aegisforge.server.yml`): `console`, `db`, and the `index` with your own certificates
 
 | Variable | Default | What it is |
 |---|---|---|
@@ -160,12 +190,13 @@ with its default, and a test keeps this page and that file the same.
 | `scan` | [the scanner](scan.md) | optional |
 | `watch` | the watches on Vault and on drift | optional |
 | `ntfy` | phone push | optional; leave it out when you have ntfy already |
-| `vault`, `db`, `console`, `index` | Vault, a Postgres, the console, the search index | server-grade, in `aegisforge.server.yml` |
+| `index` | the Wazuh indexer and dashboard, with certificates of their own making | the core host, while someone looks |
+| `vault`, `db`, `console` | Vault, a Postgres, the console | server-grade, in `aegisforge.server.yml` |
 
 Check any set of profiles without starting it:
 
 ```sh
-docker compose --profile host --profile edge --profile core --profile tune --profile scan --profile watch --profile ntfy --profile pull config --quiet
+docker compose --profile host --profile edge --profile core --profile tune --profile scan --profile watch --profile ntfy --profile pull --profile index config --quiet
 ```
 
 ## The secrets folder

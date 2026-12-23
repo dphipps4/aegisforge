@@ -57,7 +57,7 @@ def test_the_build_contexts_are_the_ones_the_build_files_use():
             context = (REPO / "deploy" / "compose" / build["context"]).resolve()
             wanted[service] = (context, (context / build.get("dockerfile", "Dockerfile")).resolve())
     by_name = {name: ((REPO / context).resolve(), (REPO / dockerfile).resolve()) for name, context, dockerfile, _p in BUILDS}
-    same = {"rules-init": "tune", "rules-puller": "tune", "crowdsec-agent": "crowdsec"}
+    same = {"rules-init": "tune", "rules-puller": "tune", "crowdsec-agent": "crowdsec", "wazuh-certs-init": "wazuh-manager"}
     for service, pair in wanted.items():
         assert by_name[same.get(service, service)] == pair, service
 

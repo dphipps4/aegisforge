@@ -8,10 +8,13 @@
 #   ban       every Linux host that should REFUSE a banned address: CrowdSec's firewall bouncer
 #   tune      run when asked, never resident:  docker compose --profile tune run --rm tune
 #   ntfy      phone push                    (leave it out if you have ntfy already)
+#   index     the Wazuh indexer and dashboard, up only while someone looks: add it to core. It makes
+#             its own certificates, so it needs no file of yours. State: the volumes
+#             aegis-wazuh-indexer, aegis-wazuh-dashboard and aegis-tls (the certificates).
 #
 # THIS FILE IS WHAT A CONSUMER INCLUDES, so it holds only what runs from published images with no
-# checkout. Vault, Postgres, the console and the Wazuh indexer are server-grade today (they want
-# certificates and files from a checkout) and live in aegisforge.server.yml, used with this file.
+# checkout. Vault, Postgres and the console are server-grade today (they want certificates and
+# files from a checkout) and live in aegisforge.server.yml, used with this file.
 #
 # A laptop:      docker compose --profile host --profile edge --profile core up -d   (after an include of
 #                the published file; from a checkout see IMAGES below)
@@ -220,8 +223,9 @@ services:
     # secrets folder, read by the image's start script. Not from an env_file: a published copy of
     # this file cannot carry one.
     environment:
-      # Empty means no indexer, and the image then leaves Filebeat off. With the index profile up,
-      # set it to https://wazuh.indexer:9200; the password arrives as INDEXER_PASSWORD.
+      # Empty: the image finds the indexer itself when the index profile is up (the name
+      # wazuh.indexer answers) and leaves Filebeat off when it is not. Set it to point Filebeat at
+      # an indexer of your own; the password arrives as INDEXER_PASSWORD.
       INDEXER_URL: ${AEGIS_INDEXER_URL:-}
       INDEXER_USERNAME: admin
       FILEBEAT_SSL_VERIFICATION_MODE: full
@@ -249,11 +253,109 @@ services:
       # the moment you least want to lose the record of what fired.
       - aegis-wazuh-logs:/var/ossec/logs
       - aegis-wazuh-filebeat:/var/lib/filebeat
+    # Started after the index profile's certificates and indexer when that profile is on, and
+    # not waited for when it is off.
+    depends_on:
+      wazuh-certs-init: { condition: service_completed_successfully, required: false }
+      wazuh-indexer: { condition: service_started, required: false }
     ulimits:
       nofile: { soft: 655360, hard: 655360 }
     networks:
       default:
         aliases: [wazuh.manager]
+
+  # ==== index: optional, and meant to be up only while someone looks ===========================
+  # Makes the certificates the three Wazuh programs use between themselves (a CA, then one
+  # certificate each for the indexer, the manager, the dashboard and the indexer's admin) into the
+  # volume aegis-tls, folder wazuh, and does nothing when all of them are already there: your own
+  # certificates in that folder, under these names, are used as they are. The CA's key is not kept.
+  wazuh-certs-init:
+    profiles: [index]
+    # The manager image: it has openssl, and it is already pulled.
+    image: ${AEGIS_IMAGE_WAZUH_MANAGER:-ghcr.io/dphipps4/aegisforge/wazuh-manager:${AEGIS_VERSION:-edge}}
+    container_name: aegis-wazuh-certs-init
+    restart: "no"
+    mem_limit: 128m
+    entrypoint: ["bash", "/aegis-certs.sh"]
+    configs:
+      - source: wazuh-certs-script
+        target: /aegis-certs.sh
+    volumes:
+      - ${AEGIS_TLS:-aegis-tls}:/etc/aegisforge/tls
+
+  wazuh-indexer:
+    profiles: [index]
+    image: wazuh/wazuh-indexer:4.14.8@sha256:929179d223dc44e40c2e5c8bdbd1df19c6f68ab8f4ac255dfce98d92ee831a17
+    container_name: aegis-wazuh-indexer
+    hostname: wazuh.indexer
+    restart: unless-stopped
+    # 3 GB with a 1.5 GB heap. The indexer wants no more than half of the memory it may use for its
+    # heap, and the rest as page cache. Raise only with evidence; AEGIS_INDEXER_HEAP lowers it on a
+    # small machine.
+    mem_limit: 3g
+    depends_on:
+      wazuh-certs-init: { condition: service_completed_successfully }
+    environment:
+      OPENSEARCH_JAVA_OPTS: "-Xms${AEGIS_INDEXER_HEAP:-1536m} -Xmx${AEGIS_INDEXER_HEAP:-1536m}"
+      bootstrap.memory_lock: "true"
+    ulimits:
+      memlock: { soft: -1, hard: -1 }
+      nofile: { soft: 65536, hard: 65536 }
+    # NO published port. The manager's Filebeat and the dashboard reach it over this network.
+    #
+    # THE SETTINGS FILE'S PATH COMES FROM UPSTREAM. A wrong path is not a visible mount error: the
+    # container starts on its BUNDLED DEFAULTS, including demonstration certificates, so every file
+    # you inspect looks right while the security tool fails against a CA it was never shown.
+    configs:
+      - source: wazuh-indexer-config
+        target: /usr/share/wazuh-indexer/config/opensearch.yml
+    volumes:
+      - aegis-wazuh-indexer:/var/lib/wazuh-indexer
+      # Only the folder wazuh of the certificate volume, and where the indexer's own settings
+      # look: its Java security manager refuses a file outside its config folder.
+      - type: volume
+        source: ${AEGIS_TLS:-aegis-tls}
+        target: /usr/share/wazuh-indexer/config/certs
+        read_only: true
+        volume: { subpath: wazuh }
+    networks:
+      default:
+        aliases: [wazuh.indexer]
+
+  wazuh-dashboard:
+    profiles: [index]
+    image: wazuh/wazuh-dashboard:4.14.8@sha256:b8e3d43711f29596dad12051a548abd0ed84692544f451d14ac2fc0c0b6a85c8
+    container_name: aegis-wazuh-dashboard
+    restart: unless-stopped
+    mem_limit: 1g
+    depends_on:
+      - wazuh-indexer
+    # Secret variables (INDEXER_PASSWORD, DASHBOARD_PASSWORD, API_PASSWORD) come from the file
+    # wazuh-dashboard.env in the secrets folder, read here before the image's own start. Not from
+    # an env_file: a published copy of this file cannot carry one.
+    entrypoint:
+      - bash
+      - -c
+      - 'if [ -s /run/aegisforge/wazuh-dashboard.env ]; then set -a; . /run/aegisforge/wazuh-dashboard.env; set +a; fi; exec /entrypoint.sh'
+    environment:
+      INDEXER_URL: https://wazuh.indexer:9200
+      INDEXER_USERNAME: admin
+      DASHBOARD_USERNAME: kibanaserver
+      WAZUH_API_URL: https://wazuh.manager
+      API_USERNAME: wazuh-wui
+    configs:
+      - source: wazuh-dashboard-config
+        target: /usr/share/wazuh-dashboard/config/opensearch_dashboards.yml
+    volumes:
+      - *secrets-mount
+      - ${AEGIS_TLS:-aegis-tls}:/etc/aegisforge/tls:ro
+      - aegis-wazuh-dashboard:/usr/share/wazuh-dashboard/data/wazuh/config
+    networks:
+      default:
+        aliases: [wazuh.dashboard]
+    ports:
+      # For people only. The dashboard is a large third-party application and stays off the internet.
+      - { host_ip: "${AEGIS_BIND_ADMIN:-127.0.0.1}", published: "${AEGIS_PORT_WAZUH_DASHBOARD:-5601}", target: 5601 }
 
   crowdsec:
     profiles: [core]
@@ -580,6 +682,88 @@ services:
 # Small settings files, written here so the file carries them wherever it is published. Each is
 # held equal to its copy under deploy/config/crowdsec by a test.
 configs:
+  wazuh-certs-script:
+    content: |
+      set -eu
+      d=/etc/aegisforge/tls/wazuh
+      mkdir -p "$$d"
+      cd "$$d"
+      missing=0
+      for f in root-ca.pem wazuh.indexer.pem wazuh.indexer-key.pem admin.pem admin-key.pem wazuh.manager.pem wazuh.manager-key.pem wazuh.dashboard.pem wazuh.dashboard-key.pem; do
+        [ -s "$$f" ] || missing=1
+      done
+      if [ "$$missing" = 0 ]; then echo "aegis: the Wazuh certificates are there; leaving them"; exit 0; fi
+      w=$$(mktemp -d)
+      trap 'rm -rf "$$w"' EXIT
+      subject=/C=US/L=California/O=Wazuh/OU=Wazuh
+      openssl req -x509 -newkey rsa:2048 -nodes -keyout "$$w/ca.key" -out "$$w/root-ca.pem" -days 3650 -subj "$$subject/CN=AegisForge Wazuh CA" 2>/dev/null
+      # make FILE-NAME COMMON-NAME ALTERNATIVE-NAMES. The names the indexer's settings expect: its
+      # certificate's subject is CN=wazuh.indexer and the admin's is CN=admin, both under the subject above.
+      make() {
+        openssl req -newkey rsa:2048 -nodes -keyout "$$w/$$1-key.pem" -out "$$w/$$1.csr" -subj "$$subject/CN=$$2" 2>/dev/null
+        printf 'basicConstraints=CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth,clientAuth\n%s\n' "$$3" > "$$w/$$1.ext"
+        openssl x509 -req -in "$$w/$$1.csr" -CA "$$w/root-ca.pem" -CAkey "$$w/ca.key" -CAcreateserial -out "$$w/$$1.pem" -days 3650 -extfile "$$w/$$1.ext" 2>/dev/null
+      }
+      make wazuh.indexer wazuh.indexer "subjectAltName=DNS:wazuh.indexer,DNS:localhost,IP:127.0.0.1"
+      make admin admin ""
+      make wazuh.manager wazuh.manager "subjectAltName=DNS:wazuh.manager"
+      make wazuh.dashboard wazuh.dashboard "subjectAltName=DNS:wazuh.dashboard,DNS:localhost,IP:127.0.0.1"
+      # The indexer and the dashboard run as user 1000 and the manager as root.
+      for f in wazuh.indexer admin wazuh.manager wazuh.dashboard; do
+        install -m 0440 -o 1000 -g 1000 "$$w/$$f.pem" "$$w/$$f-key.pem" "$$d/"
+      done
+      install -m 0444 -o 1000 -g 1000 "$$w/root-ca.pem" "$$d/"
+      echo "aegis: made the Wazuh certificates in $$d"
+  wazuh-indexer-config:
+    content: |
+      network.host: "0.0.0.0"
+      node.name: "wazuh.indexer"
+      cluster.name: "wazuh-cluster"
+      path.data: /var/lib/wazuh-indexer
+      path.logs: /var/log/wazuh-indexer
+      discovery.type: single-node
+      http.port: 9200-9299
+      transport.tcp.port: 9300-9399
+      compatibility.override_main_response_version: true
+      plugins.security.ssl.http.pemcert_filepath: /usr/share/wazuh-indexer/config/certs/wazuh.indexer.pem
+      plugins.security.ssl.http.pemkey_filepath: /usr/share/wazuh-indexer/config/certs/wazuh.indexer-key.pem
+      plugins.security.ssl.http.pemtrustedcas_filepath: /usr/share/wazuh-indexer/config/certs/root-ca.pem
+      plugins.security.ssl.transport.pemcert_filepath: /usr/share/wazuh-indexer/config/certs/wazuh.indexer.pem
+      plugins.security.ssl.transport.pemkey_filepath: /usr/share/wazuh-indexer/config/certs/wazuh.indexer-key.pem
+      plugins.security.ssl.transport.pemtrustedcas_filepath: /usr/share/wazuh-indexer/config/certs/root-ca.pem
+      plugins.security.ssl.http.enabled: true
+      plugins.security.ssl.transport.enforce_hostname_verification: false
+      plugins.security.ssl.transport.resolve_hostname: false
+      plugins.security.authcz.admin_dn:
+      - "CN=admin,OU=Wazuh,O=Wazuh,L=California,C=US"
+      plugins.security.check_snapshot_restore_write_privileges: true
+      plugins.security.enable_snapshot_restore_privilege: true
+      plugins.security.nodes_dn:
+      - "CN=wazuh.indexer,OU=Wazuh,O=Wazuh,L=California,C=US"
+      plugins.security.restapi.roles_enabled:
+      - "all_access"
+      - "security_rest_api_access"
+      plugins.security.system_indices.enabled: true
+      plugins.security.system_indices.indices: [".opendistro-alerting-config", ".opendistro-alerting-alert*", ".opendistro-anomaly-results*", ".opendistro-anomaly-detector*", ".opendistro-anomaly-checkpoints", ".opendistro-anomaly-detection-state", ".opendistro-reports-*", ".opendistro-notifications-*", ".opendistro-notebooks", ".opensearch-observability", ".opendistro-asynchronous-search-response*", ".replication-metadata-store"]
+      plugins.security.allow_default_init_securityindex: true
+      cluster.routing.allocation.disk.threshold_enabled: false
+  wazuh-dashboard-config:
+    content: |
+      server.host: 0.0.0.0
+      server.port: 5601
+      opensearch.hosts: https://wazuh.indexer:9200
+      opensearch.ssl.verificationMode: certificate
+      opensearch.requestHeadersWhitelist: ["securitytenant","Authorization"]
+      opensearch_security.multitenancy.enabled: false
+      opensearch_security.readonly_mode.roles: ["kibana_read_only"]
+      server.ssl.enabled: true
+      server.ssl.key: "/etc/aegisforge/tls/wazuh/wazuh.dashboard-key.pem"
+      server.ssl.certificate: "/etc/aegisforge/tls/wazuh/wazuh.dashboard.pem"
+      opensearch.ssl.certificateAuthorities: ["/etc/aegisforge/tls/wazuh/root-ca.pem"]
+      uiSettings.overrides.defaultRoute: /app/wz-home
+      opensearch_security.cookie.ttl: 900000
+      opensearch_security.session.ttl: 900000
+      opensearch_security.session.keepalive: true
   crowdsec-acquis-edge:
     content: |
       filenames:
@@ -659,6 +843,8 @@ volumes:
   aegis-wazuh-api:
   aegis-wazuh-logs:
   aegis-wazuh-filebeat:
+  aegis-wazuh-indexer:
+  aegis-wazuh-dashboard:
   aegis-crowdsec-agent-data:
   aegis-crowdsec-data:
   aegis-crowdsec-etc:

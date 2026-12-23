@@ -18,7 +18,7 @@ switches on, so the same file serves a laptop and several servers.
 On a laptop, one machine runs them all: that is the [quick start](quick-start.md). To put
 AegisForge beside a product you already run, you include the application in a compose file of your
 own: see [add it to a product you already run](add-to-your-product.md). The optional profiles, and
-the server-grade ones (Vault, a Postgres, the console, the search index), are listed in
+the server-grade ones (Vault, a Postgres, the console), are listed in
 [configuration](configuration.md).
 
 ## The three-server layout

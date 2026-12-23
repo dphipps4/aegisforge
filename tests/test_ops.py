@@ -262,7 +262,7 @@ def test_index_up_starts_the_profiles_two_services_and_down_stops_them_and_keeps
     assert up == ["docker", "compose", "-f", "compose.yaml", "--profile", "index", "up", "-d", "wazuh-indexer", "wazuh-dashboard"]
     assert down[-3:] == ["stop", "wazuh-indexer", "wazuh-dashboard"] and not {"rm", "down", "-v"} & set(down), "the data is kept"
     assert "run `aegis index down` when you have looked" in said[0] and "Their data is kept" in said[1]
-    server = yaml.safe_load((ROOT / "deploy/compose/aegisforge.server.yml").read_text())["services"]
+    server = yaml.safe_load((ROOT / "deploy/compose/aegisforge.yml").read_text())["services"]
     assert server["wazuh-indexer"]["profiles"] == server["wazuh-dashboard"]["profiles"] == ["index"]
     assert "ports" not in server["wazuh-indexer"], "the index itself is never published"
 

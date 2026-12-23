@@ -21,7 +21,11 @@ if [ -s "$secrets/wazuh-manager.env" ]; then
 fi
 
 # 4. No indexer, no Filebeat. With INDEXER_URL empty (a laptop, or a host that keeps the index
-#    profile down) Filebeat would retry a dead address every few seconds for ever.
+#    profile down) Filebeat would retry a dead address every few seconds for ever. When the index
+#    profile is up the name wazuh.indexer answers, and that is the indexer to send to.
+if [ -z "${INDEXER_URL:-}" ] && getent hosts wazuh.indexer >/dev/null 2>&1; then
+  export INDEXER_URL=https://wazuh.indexer:9200
+fi
 if [ -z "${INDEXER_URL:-}" ]; then
   touch /etc/services.d/filebeat/down
 fi
