@@ -32,10 +32,12 @@ services:
     build:
       context: ../..
       dockerfile: deploy/images/wazuh-agent.Dockerfile
-  wazuh-manager:
+  wazuh-manager: &wazuh-manager
     build:
       context: ../..
       dockerfile: deploy/images/wazuh-manager.Dockerfile
+  # The index profile's certificate maker is the manager's image.
+  wazuh-certs-init: *wazuh-manager
   intake:
     build:
       context: ../../intake

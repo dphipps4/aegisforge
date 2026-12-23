@@ -1,5 +1,5 @@
-# The server-grade services: Vault, Postgres for the aegis tables, the console, and the Wazuh
-# indexer and dashboard. Used WITH aegisforge.yml, from a checkout:
+# The server-grade services: Vault, Postgres for the aegis tables and the console, and the way to run
+# the Wazuh indexer and dashboard on YOUR certificates. Used WITH aegisforge.yml, from a checkout:
 #
 #   docker compose -f deploy/compose/aegisforge.yml -f deploy/compose/aegisforge.server.yml \
 #       -f deploy/compose/aegisforge.build.yml --profile core --profile vault --profile db up -d
@@ -7,11 +7,15 @@
 #   vault     every credential              (leave it out if you have Vault already)
 #   db        Postgres for the aegis tables (leave it out if AegisForge uses your Postgres)
 #   console   the console
-#   index     the Wazuh indexer and dashboard: optional, and meant to be up only while someone looks
+#   index     the Wazuh indexer and dashboard: optional, and meant to be up only while someone looks.
+#             They are IN aegisforge.yml and run from an include with certificates made for them.
+#             This file only swaps in your certificates (AEGIS_TLS_DIR), this checkout's dashboard
+#             settings (Google sign-in) and the secrets file (AEGIS_SECRETS_ENV).
 #
-# They are not in aegisforge.yml because a consumer cannot run them from an include yet: each wants
-# certificates, a file from this checkout, or an optional file of secret variables, and publishing
-# breaks on all three. They move into the main file as each is made to run without them.
+# Vault, db and console are not in aegisforge.yml because a consumer cannot run them from an
+# include yet: each wants certificates, a file from this checkout, or an optional file of secret
+# variables, and publishing breaks on all three. They move into the main file as each is made to
+# run without them.
 
 x-secrets-env: &secrets-env
   - path: ${AEGIS_SECRETS_ENV:-/run/aegisforge/aegisforge.env}
@@ -152,28 +156,12 @@ services:
       - ${AEGIS_SECRETS:-aegis-secrets}:/run/aegisforge:ro
       - ${AEGIS_TLS:-aegis-tls}:/etc/aegisforge/tls:ro
 
-  # ==== index (server-grade today; optional, and meant to be up only while someone looks) ========
+  # ==== index: the main file runs it with certificates of its own making; this is YOUR set =====
+  # The same two services as in aegisforge.yml, with your certificates from AEGIS_TLS_DIR, the
+  # settings files of this checkout (Google sign-in for the dashboard) and the secrets file.
   wazuh-indexer:
-    profiles: [index]
-    image: wazuh/wazuh-indexer:4.14.8@sha256:929179d223dc44e40c2e5c8bdbd1df19c6f68ab8f4ac255dfce98d92ee831a17
-    container_name: aegis-wazuh-indexer
-    hostname: wazuh.indexer
-    restart: unless-stopped
-    # 3 GB with a 1.5 GB heap. The indexer wants no more than half of the memory it may use for its
-    # heap, and the rest as page cache. Raise only with evidence.
-    mem_limit: 3g
-    environment:
-      OPENSEARCH_JAVA_OPTS: "-Xms1536m -Xmx1536m"
-      bootstrap.memory_lock: "true"
-    ulimits:
-      memlock: { soft: -1, hard: -1 }
-      nofile: { soft: 65536, hard: 65536 }
-    # NO published port. The manager's Filebeat and the dashboard reach it over this network.
-    #
-    # MOUNT PATHS COME FROM UPSTREAM. Getting a path wrong is not a visible mount error: the
-    # container starts on its BUNDLED DEFAULTS, including demonstration certificates, so every file
-    # you inspect looks right while the security tool fails against a CA it was never shown.
-    volumes:
+    configs: !reset []
+    volumes: !override
       - aegis-wazuh-indexer:/var/lib/wazuh-indexer
       - ${AEGIS_TLS_DIR:-/etc/aegisforge/tls}/wazuh/wazuh.indexer.pem:/usr/share/wazuh-indexer/config/certs/wazuh.indexer.pem:ro
       - ${AEGIS_TLS_DIR:-/etc/aegisforge/tls}/wazuh/wazuh.indexer-key.pem:/usr/share/wazuh-indexer/config/certs/wazuh.indexer.key:ro
@@ -183,28 +171,14 @@ services:
       - ../config/wazuh/wazuh-indexer.yml:/usr/share/wazuh-indexer/config/opensearch.yml:ro
       # Read only when the security tool applies the Google sign-in domains; inert otherwise.
       - ../config/wazuh/oidc:/usr/share/wazuh-indexer/config/oidc:ro
-    networks:
-      default:
-        aliases: [wazuh.indexer]
 
   wazuh-dashboard:
-    profiles: [index]
-    image: wazuh/wazuh-dashboard:4.14.8@sha256:b8e3d43711f29596dad12051a548abd0ed84692544f451d14ac2fc0c0b6a85c8
-    container_name: aegis-wazuh-dashboard
-    restart: unless-stopped
-    mem_limit: 1g
-    depends_on:
-      - wazuh-indexer
     env_file: *secrets-env
     environment:
-      INDEXER_URL: https://wazuh.indexer:9200
-      INDEXER_USERNAME: admin
-      DASHBOARD_USERNAME: kibanaserver
-      WAZUH_API_URL: https://wazuh.manager
-      API_USERNAME: wazuh-wui
       # Google sign-in. The id and secret arrive from AEGIS_SECRETS_ENV, never from here.
       WAZUH_OIDC_BASE_URL: ${WAZUH_OIDC_BASE_URL:-https://127.0.0.1}
-    volumes:
+    configs: !reset []
+    volumes: !override
       - ${AEGIS_TLS_DIR:-/etc/aegisforge/tls}/wazuh/wazuh.dashboard.pem:/usr/share/wazuh-dashboard/certs/wazuh-dashboard.pem:ro
       - ${AEGIS_TLS_DIR:-/etc/aegisforge/tls}/wazuh/wazuh.dashboard-key.pem:/usr/share/wazuh-dashboard/certs/wazuh-dashboard-key.pem:ro
       - ${AEGIS_TLS_DIR:-/etc/aegisforge/tls}/wazuh/root-ca.pem:/usr/share/wazuh-dashboard/certs/root-ca.pem:ro
@@ -212,16 +186,8 @@ services:
       # for password sign-in only.
       - ../config/wazuh/${DASHBOARD_CONFIG:-opensearch_dashboards.oidc.yml}:/usr/share/wazuh-dashboard/config/opensearch_dashboards.yml:ro
       - aegis-wazuh-dashboard:/usr/share/wazuh-dashboard/data/wazuh/config
-    networks:
-      default:
-        aliases: [wazuh.dashboard]
-    ports:
-      # For people only. The dashboard is a large third-party application and stays off the internet.
-      - { host_ip: "${AEGIS_BIND_ADMIN:-127.0.0.1}", published: "5601", target: 5601 }
 
 volumes:
-  aegis-wazuh-indexer:
-  aegis-wazuh-dashboard:
   aegis-vault-file:
   aegis-vault-audit:
   aegis-postgres:

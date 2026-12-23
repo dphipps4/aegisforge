@@ -14,9 +14,9 @@ REPO = Path(__file__).resolve().parents[1]
 COMPOSE = REPO / "deploy" / "compose"
 APP = COMPOSE / "aegisforge.yml"
 ENV = COMPOSE / "aegisforge.example.env"
-PROFILES = ("host", "edge", "core", "tune", "ntfy", "pull", "ban")
+PROFILES = ("host", "edge", "core", "tune", "ntfy", "pull", "ban", "index")
 SERVER = COMPOSE / "aegisforge.server.yml"
-SERVER_PROFILES = ("vault", "db", "console", "index")
+SERVER_PROFILES = ("vault", "db", "console")
 # The sets the documents name: each profile alone, a laptop, a laptop with its extras, everything.
 COMBINATIONS = [(p,) for p in PROFILES] + [("host", "edge", "core"), ("host", "edge", "core", "ntfy"), PROFILES]
 # Everything in the main file is for a consumer: nothing in it may come from a checkout.
@@ -215,11 +215,21 @@ def test_the_server_grade_services_keep_the_same_rules_with_no_variable_set():
     env = {"PATH": subprocess.os.environ["PATH"], "HOME": subprocess.os.environ.get("HOME", "/")}
     resolved = whole(env=env)
     assert {"vault", "postgres", "console", "wazuh-indexer", "wazuh-dashboard"} <= set(resolved["services"])
+    # The index profile's two services are the main file's, and this file swaps in YOUR certificates
+    # and this checkout's settings: no config of the file's own, and no file of its own left over.
+    for name in ("wazuh-indexer", "wazuh-dashboard"):
+        assert not resolved["services"][name].get("configs"), name
+        assert resolved["services"][name]["profiles"] == ["index"], name
+    targets = {v["target"] for v in resolved["services"]["wazuh-indexer"]["volumes"]}
+    assert "/usr/share/wazuh-indexer/config/opensearch.yml" in targets and "/usr/share/wazuh-indexer/config/certs" not in targets
     # Pins, limits, profiles, loopback and the socket rule hold for them too. Mounts from the checkout
     # and build sections are what keeps them out of the main file, so those two lines are set aside.
-    found = [p for p in problems(resolved) if "has a build section" not in p]
+    # The index profile is in the main file; this file's mounts of the checkout there are its swap
+    # for your own certificates and settings, so they are set aside for the two services alone.
+    found = [p for p in problems(resolved) if "has a build section" not in p
+             and not (p.split(":")[0] in ("wazuh-indexer", "wazuh-dashboard") and "from the checkout" in p)]
     assert found == [], found
-    for name in ("vault", "postgres", "console", "wazuh-indexer", "wazuh-dashboard"):
+    for name in ("vault", "postgres", "console"):
         assert set(resolved["services"][name]["profiles"]) <= set(SERVER_PROFILES), name
 
 
@@ -296,10 +306,10 @@ def test_every_published_port_is_a_setting_with_its_old_default_so_a_product_tha
     # engine's port, and its console could not start.
     text = APP.read_text()
     ports = re.findall(r'published: "([^"]+)", target: (\d+)', text)
-    assert len(ports) == 6
+    assert len(ports) == 7
     for published, target in ports:
         assert re.fullmatch(r"\$\{AEGIS_PORT_[A-Z_]+:-" + target + r"\}", published), published
-    assert len({p for p, _ in ports}) == 6
+    assert len({p for p, _ in ports}) == 7
     env = {"PATH": os.environ["PATH"], "HOME": os.environ.get("HOME", "/"), "AEGIS_PORT_CROWDSEC": "18080"}
     done = subprocess.run(["docker", "compose", "-f", str(APP), "--profile", "core", "config", "--format", "json"],
                           capture_output=True, text=True, env=env)
@@ -402,3 +412,119 @@ def test_the_engine_registers_the_bouncer_from_the_same_file_the_bouncer_reads()
     engine = (REPO / "deploy" / "images" / "crowdsec-start.sh").read_text()
     assert 'key_file="$secrets/crowdsec-bouncer-key"' in engine and "cscli bouncers add aegis-ban -k" in engine
     assert 'key_file="$secrets/crowdsec-bouncer-key"' in BOUNCER_START.read_text()
+
+
+# ---- the index profile runs from the include alone -------------------------------------------
+INDEX_SERVICES = ("wazuh-certs-init", "wazuh-indexer", "wazuh-dashboard")
+
+
+@needs_docker
+def test_the_index_profile_needs_nothing_from_a_checkout_and_no_certificate_made_by_hand():
+    services = config(profiles=("core", "index"))["services"]
+    for name in INDEX_SERVICES:
+        service = services[name]
+        assert service["profiles"] == ["index"], name
+        assert "env_file" not in service and "build" not in service, name
+        assert not [v for v in service.get("volumes", []) if v.get("type") == "bind"], f"{name}: a bind mount of a file of the checkout"
+    # Its settings and the script that makes the certificates are written into the file itself.
+    configs = config(profiles=("core", "index"))["configs"]
+    for name in ("wazuh-certs-script", "wazuh-indexer-config", "wazuh-dashboard-config"):
+        assert configs[name]["content"].strip(), name
+    # The indexer and the dashboard wait for the certificates; the certificates are in the one volume
+    # the manager's Filebeat already trusts.
+    for name in ("wazuh-indexer",):
+        assert services[name]["depends_on"]["wazuh-certs-init"]["condition"] == "service_completed_successfully"
+    init_volume = [v for v in services["wazuh-certs-init"]["volumes"] if v["target"] == "/etc/aegisforge/tls"]
+    assert init_volume and init_volume[0]["source"] == "aegis-tls" and not init_volume[0].get("read_only")
+    assert services["wazuh-manager"]["environment"]["SSL_CERTIFICATE_AUTHORITIES"] == "/etc/aegisforge/tls/wazuh/root-ca.pem"
+    # Nothing publishes the indexer, and the manager does not wait on the profile when it is off.
+    assert "ports" not in services["wazuh-indexer"]
+    assert {n: d["required"] for n, d in services["wazuh-manager"]["depends_on"].items()} == {"wazuh-certs-init": False, "wazuh-indexer": False}
+
+
+@needs_docker
+def test_core_alone_does_not_start_or_wait_for_the_index():
+    services = config(profiles=("core",))["services"]
+    assert not set(INDEX_SERVICES) & set(services)
+    assert not any(d["required"] for d in services["wazuh-manager"].get("depends_on", {}).values())
+
+
+@needs_docker
+def test_the_indexer_heap_is_a_setting_whose_default_is_the_measured_one():
+    env = {"PATH": os.environ["PATH"], "HOME": os.environ.get("HOME", "/")}
+    assert config(profiles=("index",), env=env)["services"]["wazuh-indexer"]["environment"]["OPENSEARCH_JAVA_OPTS"] == "-Xms1536m -Xmx1536m"
+    env["AEGIS_INDEXER_HEAP"] = "512m"
+    assert config(profiles=("index",), env=env)["services"]["wazuh-indexer"]["environment"]["OPENSEARCH_JAVA_OPTS"] == "-Xms512m -Xmx512m"
+
+
+@needs_docker
+def test_the_indexer_reads_its_certificates_where_its_java_security_manager_allows():
+    # MEASURED: a certificate path outside the indexer's config folder stops it with an AccessControlException.
+    import yaml
+    services = config(profiles=("index",))["services"]
+    settings = yaml.safe_load(config(profiles=("index",))["configs"]["wazuh-indexer-config"]["content"])
+    # A copy in a volume of its own: AEGIS_TLS may be a named volume or a folder of the host, and a
+    # mount of one folder inside it works only for a named volume.
+    indexer = yaml.safe_load(APP.read_text())["services"]["wazuh-indexer"]["volumes"]
+    assert "aegis-wazuh-indexer-certs:/usr/share/wazuh-indexer/config/certs:ro" in indexer
+    assert not any("AEGIS_TLS" in str(mount) for mount in indexer)
+    for key, value in settings.items():
+        if key.endswith("_filepath"):
+            assert value.startswith("/usr/share/wazuh-indexer/config/certs/"), key
+    # Single node, and the settings that keep it from refusing to start or going read-only.
+    assert settings["discovery.type"] == "single-node" and "cluster.initial_master_nodes" not in settings
+    assert settings["cluster.routing.allocation.disk.threshold_enabled"] is False
+
+
+def test_the_certificate_script_makes_what_the_indexers_settings_name(tmp_path):
+    import yaml
+    openssl = shutil.which("openssl")
+    if openssl is None:
+        pytest.skip("openssl is not installed")
+    text = APP.read_text()
+    block = text[text.index("  wazuh-certs-script:\n"):text.index("  wazuh-indexer-config:\n")]
+    script = "\n".join(l[6:] for l in block.splitlines()[2:]).replace("$$", "$")
+    # The script writes to /etc/aegisforge/tls and chowns to user 1000; run a copy aimed at a scratch folder.
+    (tmp_path / "copy").mkdir()
+    script = script.replace("/etc/aegisforge/tls", str(tmp_path)).replace("/indexer-certs", str(tmp_path / "copy")).replace("install -m 0440 -o 1000 -g 1000", "install -m 0440").replace("install -m 0444 -o 1000 -g 1000", "install -m 0444")
+    path = tmp_path / "script.sh"
+    path.write_text(script)
+    done = subprocess.run(["bash", str(path)], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    folder = tmp_path / "wazuh"
+    copied = {"root-ca.pem", "wazuh.indexer.pem", "wazuh.indexer-key.pem", "admin.pem", "admin-key.pem"}
+    assert {p.name for p in (tmp_path / "copy").iterdir()} == copied, "the indexer gets its own five files and no other key"
+    names = {"root-ca.pem", "wazuh.indexer.pem", "wazuh.indexer-key.pem", "admin.pem", "admin-key.pem",
+             "wazuh.manager.pem", "wazuh.manager-key.pem", "wazuh.dashboard.pem", "wazuh.dashboard-key.pem"}
+    assert {f.name for f in folder.iterdir()} == names, "and no key of the CA is left behind"
+    # The subjects are the ones the indexer's own settings accept as its node and its admin.
+    subject = lambda f: subprocess.run([openssl, "x509", "-in", str(folder / f), "-noout", "-subject", "-nameopt", "RFC2253"], capture_output=True, text=True).stdout.strip()
+    assert subject("admin.pem") == "subject=CN=admin,OU=Wazuh,O=Wazuh,L=California,C=US"
+    assert subject("wazuh.indexer.pem") == "subject=CN=wazuh.indexer,OU=Wazuh,O=Wazuh,L=California,C=US"
+    settings = (REPO / "deploy/config/wazuh/wazuh-indexer.yml").read_text()
+    assert "CN=admin,OU=Wazuh,O=Wazuh,L=California,C=US" in settings and "CN=wazuh.indexer,OU=Wazuh,O=Wazuh,L=California,C=US" in settings
+    for name in ("wazuh.indexer", "admin", "wazuh.manager", "wazuh.dashboard"):
+        verified = subprocess.run([openssl, "verify", "-CAfile", str(folder / "root-ca.pem"), str(folder / f"{name}.pem")], capture_output=True, text=True)
+        assert verified.returncode == 0, verified.stderr
+    assert "BEGIN PRIVATE KEY" in (folder / "wazuh.indexer-key.pem").read_text(), "the indexer reads PKCS8 only"
+    # A second run finds every certificate there and changes nothing.
+    before = (folder / "root-ca.pem").read_bytes()
+    again = subprocess.run(["bash", str(path)], capture_output=True, text=True)
+    assert again.returncode == 0 and "leaving them" in again.stdout and (folder / "root-ca.pem").read_bytes() == before
+
+
+@needs_docker
+def test_the_indexer_and_dashboard_settings_written_into_the_file_match_their_copies_but_for_where_the_certificates_are():
+    configs = config()["configs"]
+    strip = lambda text: [l.rstrip() for l in text.splitlines() if l.strip() and not l.lstrip().startswith("#")]
+    cert_paths = lambda text: re.sub(r"/(?:usr/share/wazuh-(?:indexer/config/certs|dashboard/certs)|etc/aegisforge/tls/wazuh)/[\w.-]+", "CERT", text)
+    for name, path in (("wazuh-indexer-config", "wazuh-indexer.yml"), ("wazuh-dashboard-config", "opensearch_dashboards.yml")):
+        copy = (REPO / "deploy" / "config" / "wazuh" / path).read_text()
+        assert [cert_paths(l) for l in strip(configs[name]["content"])] == [cert_paths(l) for l in strip(copy)], name
+
+
+def test_the_manager_finds_the_indexer_by_its_name_and_stays_off_without_one(tmp_path):
+    text = (REPO / "deploy" / "images" / "wazuh-manager-start.sh").read_text()
+    assert "getent hosts wazuh.indexer" in text and "INDEXER_URL=https://wazuh.indexer:9200" in text
+    # The Filebeat switch still follows the final value: found or empty.
+    assert text.index("export INDEXER_URL=") < text.index("touch /etc/services.d/filebeat/down")

@@ -15,6 +15,24 @@ When something is truly wrong, AegisForge responds in steps, and climbs only as 
 > other machine they are planned, as are rungs 3 and 4 and the `./aegis drill` commands of the
 > rungs: each prints one line saying what it will do and exits with code 3.
 
+## Putting it on the data server
+
+The ladder is a program of the host, not a container: it edits the host's firewall, arms the
+host's own timer, and has to release even while Docker restarts. You do not need a checkout to
+install it. On the data server, from the same compose file as everything else:
+
+    docker compose --profile ladder run --rm ladder-install            # install, or install again
+    docker compose --profile ladder run --rm ladder-install remove     # release, then take it out
+
+It places `/usr/local/sbin/aegis-ladder`, its settings (`ladder.conf` from your own folder when it
+has one), and a small watcher in the host's systemd. Then set
+`AEGIS_LADDER_TRIGGER=/var/lib/aegisforge/ladder-trigger` for that host and start the `host` profile
+again. When a floor rule fires, the agent's container leaves one empty file in that folder; the
+host's watcher sees it and runs the ladder. The agent's container can do nothing else to the host.
+After that, `aegis-ladder status`, `hold`, `release` and `window` work on the data server as below.
+It needs a Linux host with systemd. Removing it releases first, so the firewall is as it was, and
+leaves your settings and the saved evidence.
+
 Three promises hold on every rung:
 
 - **Evidence first.** Before anything is changed, the state of the server is saved and copied offsite.

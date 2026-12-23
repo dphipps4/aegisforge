@@ -394,7 +394,7 @@ def index(stack: Stack, action: str) -> int:
     services = ["wazuh-indexer", "wazuh-dashboard"]
     if action == "up":
         code, out = stack.run([*compose, "--profile", "index", "up", "-d", *services], 900)
-        stack.out(out.strip()[-600:] if code else "The index and its dashboard are up. They hold 3 GB of memory: run `aegis index down` when you have looked.")
+        stack.out(out.strip()[-600:] if code else "The index and its dashboard are up. They hold 3 GB of memory: run `aegis index down` when you have looked. A manager that was already running sends its alerts to the index only after it restarts once.")
     else:
         code, out = stack.run([*compose, "--profile", "index", "stop", *services], 300)
         stack.out(out.strip()[-600:] if code else "The index and its dashboard are stopped. Their data is kept. The manager goes on recording every alert in its own log, and `aegis report` reads that log with the index down.")

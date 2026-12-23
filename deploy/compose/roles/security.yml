@@ -18,6 +18,8 @@ services:
     profiles: !reset []
   wazuh-agent:
     profiles: !reset []
+  wazuh-certs-init:
+    profiles: !reset []
   wazuh-dashboard:
     profiles: !reset []
   wazuh-indexer:

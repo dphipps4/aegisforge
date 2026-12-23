@@ -211,6 +211,30 @@ def test_crowdsec_whitelists_profiles_and_acquisition_files_have_a_place_and_are
     files = read.add_rules({"crowdsec/profiles.yaml": "name: rendered\ndecisions: []\n"})
     assert files["crowdsec/profiles.yaml"].startswith("name: mine")
     assert "crowdsec/parsers/s02-enrich/aegis-consumer-monitor.yaml" in files and "crowdsec/acquis.d/aegis-consumer-web.yaml" in files
+    # The engine's start script looks for the product's own profile under this name, never the rendered one.
+    assert files["crowdsec/aegis-consumer-profiles.yaml"].startswith("name: mine")
+    assert "crowdsec/aegis-consumer-profiles.yaml" not in consumer.Folder(folder.parent / "nothing").add_rules({"crowdsec/profiles.yaml": "x"})
+
+
+def test_the_ladders_settings_are_name_value_lines_and_any_other_line_is_named(folder):
+    (folder / "ladder.conf").write_text("# the data server\nSERVER=data\nKEEP_OPEN=10.0.0.2:5432 10.0.0.3:5432\n\n")
+    assert not consumer.Folder(folder).problems
+    (folder / "ladder.conf").write_text("SERVER=data\nexport PRIVATE_CIDR=10.0.0.0/16\n")
+    assert consumer.Folder(folder).problems == ["ladder.conf, line 2: is not NAME=value, so the ladder would not read it"]
+
+
+def test_a_profile_may_name_our_notifier_or_one_of_the_products_own_and_no_other(folder):
+    profile = folder / "rules/crowdsec/profiles.yaml"
+    profile.write_text("name: mine\ndecisions: [{type: ban, duration: 4h}]\nnotifications: [aegis_intake]\n")
+    assert not consumer.Folder(folder).problems
+    profile.write_text("name: mine\ndecisions: [{type: ban, duration: 4h}]\nnotifications: [wazuh_file]\n")
+    problems = consumer.Folder(folder).problems
+    assert len(problems) == 1 and "names the notifier 'wazuh_file'" in problems[0] and "rules/crowdsec/notifications/" in problems[0]
+    (folder / "rules/crowdsec/notifications").mkdir()
+    (folder / "rules/crowdsec/notifications/wazuh.yaml").write_text("type: file\nname: wazuh_file\nlog_path: /var/log/decisions.json\n")
+    read = consumer.Folder(folder)
+    assert not read.problems and refusals(folder)["ok"]
+    assert "crowdsec/notifications/aegis-consumer-wazuh.yaml" in read.add_rules({})
 
 
 def test_the_folders_own_settings_name_its_hosts_and_folders_and_the_rules_follow(folder, capsys):

@@ -17,8 +17,10 @@ their repository; nothing in it is a secret.
     rules/crowdsec/whitelists/*.yaml  their own whitelist parsers (requests CrowdSec must never ban)
     rules/crowdsec/acquis/*.yaml      their own acquisition files (which logs CrowdSec reads)
     rules/crowdsec/profiles.yaml      their own remediation profiles, in place of the rendered ones
+    rules/crowdsec/notifications/*.yaml   their own notifiers, for a profile of theirs to name (files only)
     rules/scan/*.yaml          their own rules for the scanner (semgrep's format); only the scanner reads them
     hooks.yaml                 what the response ladder calls on trip and on release
+    ladder.conf                the response ladder's settings on the data server: KEY=VALUE lines, never executed
 
 A rule file brings what is theirs, including what they ran before they met AegisForge: their rule
 numbers, their appended conditions and overrides of stock Falco rules, their whitelists. Every change
@@ -46,6 +48,7 @@ CONSUMER_IDS = (100000, 120000)      # Wazuh's own range for custom rules. A con
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{1,62}")
 FILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,80}")
 HOOK_EVENTS = ("trip", "release")
+OUR_NOTIFIER = "aegis_intake"        # the notifier the compose file gives the engine (crowdsec-notify-intake)
 SET_PARTS = ("fires", "lines", "silent", "bursts", "syscheck", "rootcheck")
 
 
@@ -71,6 +74,7 @@ class Folder:
         self._read_samples()
         self._read_rules()
         self._read_hooks()
+        self._read_ladder()
 
     # ---- reading ------------------------------------------------------------------------------
     def _load(self, path: Path):
@@ -218,7 +222,8 @@ class Folder:
 
     def _read_rules(self) -> None:
         wanted = {"falco": (".yaml", ".yml"), "wazuh": (".xml",), "crowdsec/scenarios": (".yaml", ".yml"),
-                  "crowdsec/whitelists": (".yaml", ".yml"), "crowdsec/acquis": (".yaml", ".yml")}
+                  "crowdsec/whitelists": (".yaml", ".yml"), "crowdsec/acquis": (".yaml", ".yml"),
+                  "crowdsec/notifications": (".yaml", ".yml")}
         base = self.root / "rules"
         for folder, endings in wanted.items():
             for path in sorted((base / folder).iterdir()) if (base / folder).is_dir() else []:
@@ -251,13 +256,41 @@ class Folder:
                     self.problems.append(f"rules/{relative}: a rule file here ends in .yaml or .yml and has a plain name")
                 continue
             self.problems.append(f"rules/{relative}: is not in rules/falco, rules/wazuh, rules/scan, or rules/crowdsec "
-                                 "(scenarios, whitelists, acquis, profiles.yaml), so nothing reads it")
+                                 "(scenarios, whitelists, acquis, notifications, profiles.yaml), so nothing reads it")
+        self._check_notifiers()
         names = {name.split("/", 1)[1] for name in self.rules if name.startswith("wazuh/")}
         if self.rule_samples and not names:
             self.problems.append("samples/: there are samples for Wazuh rule files and no file in rules/wazuh/")
         for sample in self.rule_samples:
             if sample["rule_file"] and sample["rule_file"] not in names:
                 self.problems.append(f"{sample['where']}: names the rule file {sample['rule_file']!r}, which is not in rules/wazuh/")
+
+    def _check_notifiers(self) -> None:
+        """A profile that names a notifier CrowdSec does not have stops the engine at its start. Ours is
+        aegis_intake; any other must be one of the folder's own notifier files."""
+        def documents(text: str) -> list[dict]:
+            try:
+                return [d for d in yaml.safe_load_all(text) if isinstance(d, dict)]
+            except yaml.YAMLError:
+                return []                                   # the proof of the files says it does not parse
+        own = {str(d.get("name")) for name, text in self.rules.items() if name.startswith("crowdsec/notifications/")
+               for d in documents(text)}
+        for profile in documents(self.rules.get("crowdsec/profiles.yaml", "")):
+            for notifier in profile.get("notifications") or []:
+                if notifier != OUR_NOTIFIER and notifier not in own:
+                    self.problems.append(f"rules/crowdsec/profiles.yaml: the profile {profile.get('name')!r} names the notifier "
+                                         f"{notifier!r}, which CrowdSec would not have: ours is {OUR_NOTIFIER!r}, and your own "
+                                         "go in rules/crowdsec/notifications/")
+
+    def _read_ladder(self) -> None:
+        """The ladder reads its settings as KEY=VALUE lines and runs none of them (ladder/aegis-ladder).
+        A line of any other form would be skipped in silence there, so it is named here."""
+        path = self.root / "ladder.conf"
+        if not path.is_file():
+            return
+        for number, line in enumerate(path.read_text().splitlines(), 1):
+            if line.strip() and not line.lstrip().startswith("#") and not re.fullmatch(r"[A-Z][A-Z0-9_]*=.*", line):
+                self.problems.append(f"ladder.conf, line {number}: is not NAME=value, so the ladder would not read it")
 
     def _read_hooks(self) -> None:
         path = self.root / "hooks.yaml"
@@ -305,8 +338,13 @@ class Folder:
                 files[f"crowdsec/parsers/s02-enrich/aegis-consumer-{stem}.yaml"] = text
             elif folder == "crowdsec/acquis":
                 files[f"crowdsec/acquis.d/aegis-consumer-{stem}.yaml"] = text
+            elif folder == "crowdsec/notifications":
+                files[f"crowdsec/notifications/aegis-consumer-{stem}.yaml"] = text
             elif name == "crowdsec/profiles.yaml":
                 files["crowdsec/profiles.yaml"] = text          # theirs, in place of the rendered profiles
+                # The name the engine's start script looks for (deploy/images/aegis-rules.sh): only a
+                # product's OWN profile is put in place of ours.
+                files["crowdsec/aegis-consumer-profiles.yaml"] = text
             else:
                 for number, title in sorted((floors or {}).items()):
                     text, cut = re.subn(rf'[ \t]*<rule\b[^>]*\bid="{number}"[^>]*>.*?</rule>[ \t]*\n?', "", text, flags=re.S)

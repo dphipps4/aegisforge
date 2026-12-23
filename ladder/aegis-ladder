@@ -140,10 +140,17 @@ block_on() {
   iptables -C INPUT -j "$CHAIN" 2>/dev/null || iptables -I INPUT 1 -j "$CHAIN"
   # Ports that containers publish are forwarded, and never pass INPUT. Cover them the same way.
   iptables -C FORWARD -j "$CHAIN" 2>/dev/null || iptables -I FORWARD 1 -j "$CHAIN"
+  # Docker puts its own rules back at the TOP of FORWARD each time it starts, so after a restart
+  # during a hold the line above comes too late and a published port answers again (measured
+  # 2026-12-22). DOCKER-USER is the chain Docker always asks first and never rewrites.
+  if iptables -L DOCKER-USER -n >/dev/null 2>&1; then
+    iptables -C DOCKER-USER -j "$CHAIN" 2>/dev/null || iptables -I DOCKER-USER 1 -j "$CHAIN"
+  fi
 }
 block_off() {
   iptables -D INPUT -j "$CHAIN" 2>/dev/null || true
   iptables -D FORWARD -j "$CHAIN" 2>/dev/null || true
+  iptables -D DOCKER-USER -j "$CHAIN" 2>/dev/null || true
   iptables -F "$CHAIN" 2>/dev/null || true
   iptables -X "$CHAIN" 2>/dev/null || true
 }
