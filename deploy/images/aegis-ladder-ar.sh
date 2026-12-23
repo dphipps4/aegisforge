@@ -5,7 +5,9 @@
 cat > /dev/null 2>&1
 trigger="${AEGIS_LADDER_TRIGGER_DIR:-/var/lib/aegisforge/ladder-trigger}"
 log=/var/ossec/logs/active-responses.log
-if : > "$trigger/trip" 2>/dev/null; then
+# In a shell of its own: in some shells a redirection that fails ends the script it is in, and this
+# one must always end well (Wazuh runs it on every host that has the agent).
+if ( : > "$trigger/trip" ) 2>/dev/null; then
   echo "$(date) aegis-ladder-ar: asked the host for the ladder" >> "$log" 2>/dev/null
 else
   # A host without the ladder (every host but the data server) has no such folder to write to.

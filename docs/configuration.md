@@ -78,6 +78,15 @@ with its default, and a test keeps this page and that file the same.
 | `AEGIS_TUNE_DETECTORS` | `falco,wazuh,crowdsec` | The detectors the tuning script waits for before it installs. A host that runs only Falco: `falco`. |
 | `AEGIS_SCAN_URL` | `http://scan:8490` | Where the tuning script asks the scanner. Empty: it is not asked. |
 
+### The `ladder` profile, on the data server
+
+| Variable | Default | What it is |
+|---|---|---|
+| `AEGIS_LADDER_TRIGGER` | `/var/lib/aegisforge/ladder-trigger` | Where the agent's container asks the host for the ladder. Set it on the data server after the ladder is installed. Unset, it is a volume nobody watches: a floor rule alerts and nothing is shut. |
+| `AEGIS_LADDER_SERVER` | `data` | The name the ladder's messages give this server. This and the two below are used only when neither your folder nor the host has a `ladder.conf`. |
+| `AEGIS_LADDER_PRIVATE_CIDR` | `10.0.0.0/16` | The private network the ladder shuts. |
+| `AEGIS_LADDER_INTAKE_URL` | `http://127.0.0.1:8480` | Intake, as the data server reaches it. |
+
 ### The `pull` profile, on every host that is not the core host
 
 | Variable | Default | What it is |
