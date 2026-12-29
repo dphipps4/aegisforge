@@ -258,6 +258,21 @@ def test_the_folders_own_settings_name_its_hosts_and_folders_and_the_rules_follo
     assert code == 0, out
 
 
+def test_the_resident_run_reads_the_folders_own_settings_as_prove_does(folder):
+    """Box B of a product, 2026-12-29: `--once` took only `--settings`, so the folder's settings.yaml was
+    read by `prove` and by nothing else, and the floor 100910 was written for a server called data."""
+    assert aegis_tune.settings_file(None, str(folder)) is None                   # a folder with none: the defaults
+    (folder / "settings.yaml").write_text("hosts: {data: db-1}\ndata_dir: /srv/data\n")
+    own = aegis_tune.settings_file(None, str(folder))
+    assert own == str(folder / "settings.yaml")
+    assert aegis_tune.load_settings(own)["hosts"]["data"] == "db-1"
+    assert aegis_tune.settings_file("/etc/named.yaml", str(folder)) == "/etc/named.yaml"   # a named file wins
+    assert aegis_tune.settings_file(None, None) is None                          # no folder mounted
+    source = Path(aegis_tune.__file__).read_text()
+    main = source.split("def main(", 1)[1]
+    assert "load_settings(settings_file(args.settings, config_dir))" in main and "load_settings(args.settings)" not in main
+
+
 def test_a_rule_file_may_change_a_rule_it_defines_itself(folder):
     (folder / "rules/falco/more.yaml").write_text(
         "- rule: Ledger export tool outside its container\n  condition: and not proc.pname = \"cron\"\n  override: {condition: append}\n")

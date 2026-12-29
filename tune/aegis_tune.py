@@ -262,6 +262,17 @@ def load_settings(path: str | None) -> dict:
     return yaml.safe_load(text) or {}
 
 
+def settings_file(named: str | None, folder: str | None) -> str | None:
+    """The settings file a run reads: the one named, or the consumer folder's own settings.yaml when it has
+    one. `prove` always read the folder's own; the resident run read only `--settings`, so a product that
+    named its data server in its folder had its floors written for a server called "data", and its own
+    samples then failed the proof (a product's data server, 2026-12-29)."""
+    if named:
+        return named
+    own = Path(folder) / "settings.yaml" if folder else None
+    return str(own) if own and own.is_file() else None
+
+
 def make_installer(settings: dict, install_dir: str | None) -> install.Installer:
     """Where the rendered files go on THIS host. Other hosts pull them (tune/pull.py); nothing is pushed."""
     cfg = settings.get("install", {})
@@ -291,8 +302,7 @@ def prove_folder(argv: list[str]) -> int:
     parser.add_argument("--strict", action="store_true", help="fail when a proof could not run")
     args = parser.parse_args(argv)
     folder = consumer.Folder(args.folder)
-    if not args.settings and (Path(args.folder) / "settings.yaml").is_file():
-        args.settings = str(Path(args.folder) / "settings.yaml")      # the folder's own: host names, the data folder
+    args.settings = settings_file(args.settings, args.folder)         # the folder's own: host names, the data folder
     starters = consumer.starter_lessons()
     folder.problems += consumer.taken_slugs(folder, starters)
     outcome = run_pipeline(starters + folder.lessons, load_settings(args.settings), None, preview=True,
@@ -357,7 +367,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--config", default=os.environ.get("AEGIS_CONFIG_DIR", ""),
                         help="the consumer's own folder (lessons, rules, samples, hooks); default /config when it holds any")
     args = parser.parse_args(argv)
-    settings = load_settings(args.settings)
 
     if bool(args.candidate_dir) != bool(args.verdict_dir):
         parser.error("--candidate-dir and --verdict-dir go together")
@@ -372,6 +381,8 @@ def main(argv: list[str] | None = None) -> int:
     # The consumer's folder: the one named, or /config when it is mounted. An EMPTY folder is a folder
     # with no lessons, so the consumer's lessons leave the tables: a removed file removes its row.
     config_dir = args.config or ("/config" if Path("/config").is_dir() else None)
+    # Its own settings.yaml names its hosts and folders, for this run as for `prove`.
+    settings = load_settings(settings_file(args.settings, config_dir))
 
     # The key the core host signs its rules with, when it has one. A single host needs none.
     signing_key = Path(os.environ.get("AEGIS_RULES_SIGNING_KEY", "/run/aegisforge/rules-signing-key"))
