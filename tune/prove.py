@@ -434,7 +434,11 @@ class Detectors:
         checks = []
         for detector, check in self.CHECKS.items():
             if detector not in self.names:
-                checks.append(result(check, None, f"could not run: {detector} was not among the detectors asked"))
+                # Not asked is the operator's own word that this host does not run it (a host with only
+                # Falco says "falco"). It is never a pass, and it does not hold the install back the way a
+                # detector that was asked and gave no answer does: `asked` False says which it is.
+                checks.append({**result(check, None, f"could not run: {detector} was not among the detectors asked"),
+                               "asked": False})
                 continue
             answer = got[detector]
             if answer is None:

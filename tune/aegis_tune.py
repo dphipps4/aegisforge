@@ -157,7 +157,8 @@ def run_pipeline(lessons: list[dict], settings: dict | None, installer: install.
                          replays=folder.replays if folder is not None else None)
     out["checks"] += proofs
     failed = [c for c in proofs if c["ok"] is False]
-    unrun = [c for c in proofs if c["ok"] is None]
+    # A detector this host was told not to wait for is recorded as could not run and holds nothing back.
+    unrun = [c for c in proofs if c["ok"] is None and c.get("asked", True)]
     if failed:
         out["error"] = "A proof failed, nothing installed. " + " ".join(f"{c['name']}: {c['detail']}" for c in failed)
         return out
