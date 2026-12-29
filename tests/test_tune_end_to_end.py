@@ -251,6 +251,25 @@ def test_a_candidate_one_detector_refuses_is_installed_for_none(tmp_path):
     assert not (tmp_path / "live").exists(), "a candidate Falco refused was installed, for Wazuh and CrowdSec too"
 
 
+def test_a_detector_this_host_was_not_asked_to_wait_for_does_not_hold_the_install_back(tmp_path):
+    """A product's data server, 2026-12-29: it runs Wazuh and CrowdSec and said so, and every run ended "A
+    proof could not run, so nothing was installed: falco.load: could not run: falco was not among the
+    detectors asked". The detector not asked is still recorded as could not run, never as a pass; the one
+    that WAS asked and stays silent still holds the install back."""
+    from test_tune_prove import standing_in
+    from test_tune_support import seed_lessons
+    from tune import install
+    only_falco, _ = standing_in(tmp_path / "a", {"falco": (0, "Ok")}, names=("falco",))
+    out = aegis_tune.run_pipeline(seed_lessons(), None, install.LocalDirectory(tmp_path / "live"), detectors=only_falco)
+    by_name = {c["name"]: c for c in out["checks"]}
+    assert out["state"] == "installed", out["error"]
+    assert by_name["falco.load"]["ok"] is True
+    assert by_name["wazuh.logtest"]["ok"] is None and by_name["wazuh.logtest"]["result"] == "could not run"
+    silent, _ = standing_in(tmp_path / "b", {}, names=("falco",), wait=2)
+    out = aegis_tune.run_pipeline(seed_lessons(), None, install.LocalDirectory(tmp_path / "live2"), detectors=silent)
+    assert out["state"] == "failed" and "falco.load" in out["error"] and not (tmp_path / "live2").exists()
+
+
 def test_a_candidate_no_detector_answered_is_not_installed_unless_told_to(tmp_path):
     from test_tune_prove import standing_in
     from test_tune_support import seed_lessons
