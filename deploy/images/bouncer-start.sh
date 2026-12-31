@@ -20,6 +20,11 @@
 # the same file the engine registers this bouncer from. Until that file exists it waits and says
 # so, in place of failing and restarting for ever.
 set -eu
+# Told to stop at ANY moment, this script must end with its tables gone. It is the first program in
+# its container, and a signal it has no handler for is thrown away, so the handler is set first.
+bouncer=""
+stopping=""
+trap 'stopping=1; [ -z "$bouncer" ] || kill -TERM "$bouncer" 2>/dev/null || true' TERM INT
 secrets="${AEGIS_SECRETS_DIR:-/run/aegisforge}"
 key_file="$secrets/crowdsec-bouncer-key"
 url="${AEGIS_BAN_LAPI_URL:-http://127.0.0.1:8080}"
@@ -28,7 +33,10 @@ said=""
 until [ -s "$key_file" ]; do
   [ -n "$said" ] || echo "aegis: no $key_file; waiting for it before asking the engine for its bans" >&2
   said=1
-  sleep "${AEGIS_BAN_WAIT_SECONDS:-30}"
+  # In the background and waited for, so a stop is heard at once and not after the sleep.
+  sleep "${AEGIS_BAN_WAIT_SECONDS:-30}" &
+  wait $! || true
+  [ -z "$stopping" ] || exit 0
 done
 key=$(tr -d '\r\n' < "$key_file")
 # The key and the address go into a settings file: allow only what cannot change that file's meaning.
@@ -45,10 +53,15 @@ case "$ports" in
   *[!0-9,]*|,*|*,|*,,*) echo "aegis: AEGIS_BAN_PUBLISHED_PORTS must be port numbers with commas between them, as 80,443" >&2; exit 1 ;;
 esac
 for port in $(echo "$ports" | tr ',' ' '); do
+  # No leading zero: the shell reads 0080 as eighty and the firewall reads it as a number in base
+  # eight, so the rule would name another port and say nothing.
+  case "$port" in 0*) echo "aegis: AEGIS_BAN_PUBLISHED_PORTS names $port; write a port without a leading zero" >&2; exit 1 ;; esac
   if [ "${#port}" -gt 5 ] || [ "$port" -lt 1 ] || [ "$port" -gt 65535 ]; then
     echo "aegis: AEGIS_BAN_PUBLISHED_PORTS names $port, which is not a port" >&2; exit 1
   fi
 done
+# Each port once: the firewall refuses a list that names one twice.
+[ -z "$ports" ] || ports=$(echo "$ports" | tr ',' '\n' | sort -un | tr '\n' ',' | sed 's/,$//')
 case "$url" in
   *[!A-Za-z0-9.:/_-]*) echo "aegis: AEGIS_BAN_LAPI_URL holds a character an address does not" >&2; exit 1 ;;
 esac
@@ -65,7 +78,8 @@ rules="${AEGIS_BAN_RULES:-/tmp/aegis-ban}"
 write_rules() {
   family="$1"; table="$2"; set="$3"; type="$4"
   published=""
-  [ -z "$ports" ] || published=" ct original proto-dst { $(echo "$ports" | sed 's/,/, /g') }"
+  # TCP and UDP only: for any other protocol the "port" the kernel keeps is something else.
+  [ -z "$ports" ] || published=" meta l4proto { tcp, udp } ct original proto-dst { $(echo "$ports" | sed 's/,/, /g') }"
   cat > "$rules.$family" <<RULES
 table $family $table
 delete table $family $table
@@ -140,13 +154,15 @@ remove_tables() {
 }
 if [ -n "$ports" ]; then where="the published ports $ports"; else where="every published port"; fi
 echo "aegis: enforcing the engine's bans from $url: on this host, and on $where; connections opened here are never refused"
-/usr/local/bin/crowdsec-firewall-bouncer -c "$conf" &
-bouncer=$!
-stopping=""
-trap 'stopping=1; kill -TERM "$bouncer" 2>/dev/null || true' TERM INT
-while kill -0 "$bouncer" 2>/dev/null; do
-  wait "$bouncer" 2>/dev/null || true
-done
+if [ -z "$stopping" ]; then
+  /usr/local/bin/crowdsec-firewall-bouncer -c "$conf" &
+  bouncer=$!
+  while kill -0 "$bouncer" 2>/dev/null; do
+    # Again here: a stop that came before the line above knew the bouncer's number did not reach it.
+    [ -z "$stopping" ] || kill -TERM "$bouncer" 2>/dev/null || true
+    wait "$bouncer" 2>/dev/null || true
+  done
+fi
 remove_tables
 if [ -n "$stopping" ]; then
   echo "aegis: stopped; the two ban tables are removed"

@@ -416,12 +416,39 @@ def test_named_published_ports_are_matched_by_the_port_the_visitor_dialed(tmp_pa
     v4, v6 = rules_of(tmp_path, ports="80,443")
     for text in (v4, v6):
         forward = text.split("chain aegis-forward", 1)[1]
-        assert "ct direction original ct original proto-dst { 80, 443 } counter drop" in forward
+        assert "ct direction original meta l4proto { tcp, udp } ct original proto-dst { 80, 443 } counter drop" in forward
         # The host's own ports are refused always: the port list is for published ports only.
         assert "proto-dst" not in text.split("chain aegis-forward", 1)[0]
 
 
-@pytest.mark.parametrize("ports", ["80;drop", "80, 443", ",80", "80,", "80,,443", "0", "70000", "http", "80 }"])
+def test_a_port_named_twice_is_written_once(tmp_path):
+    v4, _ = rules_of(tmp_path, ports="443,80,443")
+    assert "proto-dst { 80, 443 } counter drop" in v4
+
+
+def test_told_to_stop_while_it_waits_for_its_key_it_ends_at_once(tmp_path):
+    """It is the first program in its container: a signal with no handler is thrown away, and Docker
+    then kills it ten seconds later. So the handler is set before anything else."""
+    import signal
+    import time
+    secrets = tmp_path / "secrets"
+    secrets.mkdir()
+    env = {"PATH": os.environ["PATH"], "AEGIS_SECRETS_DIR": str(secrets), "AEGIS_BAN_CONF": str(tmp_path / "c"),
+           "AEGIS_BAN_RULES": str(tmp_path / "rules"), "AEGIS_BAN_WAIT_SECONDS": "30"}
+    waiting = subprocess.Popen(["sh", str(BOUNCER_START)], stderr=subprocess.PIPE, text=True, env=env)
+    try:
+        time.sleep(1.5)
+        began = time.monotonic()
+        waiting.send_signal(signal.SIGTERM)
+        assert waiting.wait(timeout=10) == 0 and time.monotonic() - began < 5
+    finally:
+        if waiting.poll() is None:
+            waiting.kill()
+    text = BOUNCER_START.read_text()
+    assert text.index("trap ") < text.index('until [ -s "$key_file" ]'), "the handler comes before the first wait"
+
+
+@pytest.mark.parametrize("ports", ["80;drop", "80, 443", ",80", "80,", "80,,443", "0", "70000", "http", "80 }", "0080", "00080"])
 def test_the_bouncer_refuses_a_port_list_that_would_change_its_rules(tmp_path, ports):
     done, conf = start_bouncer(tmp_path, "abc123\n", ports=ports)
     assert done.returncode == 1 and "AEGIS_BAN_PUBLISHED_PORTS" in done.stderr
@@ -433,7 +460,7 @@ def test_the_script_removes_its_two_tables_when_it_stops_and_when_the_bouncer_en
     tail = text.split('[ "${AEGIS_BAN_WRITE_ONLY:-}" != 1 ] || exit 0', 1)[1]
     assert "exec " not in tail, "the script stays, so it can remove the tables after the bouncer"
     assert "nft delete table ip crowdsec" in tail and "nft delete table ip6 crowdsec6" in tail
-    assert tail.index("trap ") < tail.index("remove_tables\n") and "kill -TERM" in tail
+    assert text.index("trap ") < text.index("remove_tables\n") and "kill -TERM" in tail
     image = (REPO / "deploy" / "images" / "bouncer.Dockerfile").read_text()
     assert "apk add --no-cache nftables" in image
 
