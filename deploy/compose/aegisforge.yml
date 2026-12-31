@@ -611,9 +611,10 @@ services:
     profiles: [ban]
     # The engine DECIDES a ban; this ENFORCES it. CrowdSec's firewall bouncer, as pinned
     # (deploy/images/bouncer.Dockerfile), asks the engine for its decisions and keeps them in two
-    # nftables tables of its own, hooked on input and on forward, so a banned address is refused by
-    # the host and by every port a container publishes. Without this profile a ban is recorded and
-    # told, and stops nobody.
+    # nftables tables of its own, hooked on input and on forward: a connection a banned address
+    # opens is refused by the host and by the ports containers publish. A connection this host or
+    # a container opened itself is never refused, whoever answers it (deploy/images/bouncer-start.sh).
+    # Without this profile a ban is recorded and told, and stops nobody.
     #
     # A PROFILE OF ITS OWN, never on by default, because it is the one service here that changes the
     # host: it runs on the host's network with the one capability that edits the firewall, and
@@ -637,6 +638,9 @@ services:
       # The engine, as THE HOST reaches it: its published port on the core host, the core host's
       # private address everywhere else. Its key is the file crowdsec-bouncer-key.
       AEGIS_BAN_LAPI_URL: ${AEGIS_BAN_LAPI_URL:-http://127.0.0.1:8080}
+      # The published ports a banned address is refused on, as the visitor dials them: 80,443.
+      # Empty: every published port. The host's own ports (SSH) are refused always.
+      AEGIS_BAN_PUBLISHED_PORTS: ${AEGIS_BAN_PUBLISHED_PORTS:-}
     volumes:
       - *secrets-mount
 

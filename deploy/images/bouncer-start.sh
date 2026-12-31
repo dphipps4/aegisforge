@@ -1,10 +1,20 @@
 #!/bin/sh
 # The start of the ban profile: CrowdSec's firewall bouncer on this host.
 #
-# It asks the engine for its decisions every ten seconds and keeps them in two nftables tables of
-# its own (crowdsec, crowdsec6), hooked on input and on forward: a banned address is refused by the
-# host itself and by every port a container publishes. It touches no other table, and when it
-# stops it removes its own.
+# WHO DOES WHAT. The bouncer asks the engine for its decisions every ten seconds and keeps the
+# banned addresses in two sets. THE RULES that use those sets are written here, not by the bouncer,
+# because the bouncer's own rule drops every packet from a banned address, and that also drops the
+# ANSWERS to connections this host or one of its containers opened itself. A product that fetches
+# from other people's servers (a crawler, a call to a model provider) would lose every server whose
+# address is on the community's list. So:
+#
+#   * a connection a banned address OPENS is dropped: to the host itself on every port, and to
+#     the ports containers publish (every one, or only those AEGIS_BAN_PUBLISHED_PORTS names, by
+#     the port the visitor dialed, not the port the container listens on);
+#   * a packet of a connection that began HERE is never dropped, whoever answers it.
+#
+# Everything is in two nftables tables of its own (crowdsec, crowdsec6). It touches no other table,
+# and when it stops it removes its own.
 #
 # Its key comes from the secrets folder, never from the compose file: the file crowdsec-bouncer-key,
 # the same file the engine registers this bouncer from. Until that file exists it waits and says
@@ -29,12 +39,67 @@ case "$url" in
   http://*|https://*) ;;
   *) echo "aegis: AEGIS_BAN_LAPI_URL must start with http:// or https://" >&2; exit 1 ;;
 esac
+ports="${AEGIS_BAN_PUBLISHED_PORTS:-}"
+# The ports go into a firewall rule: digits and commas only, each a real port.
+case "$ports" in
+  *[!0-9,]*|,*|*,|*,,*) echo "aegis: AEGIS_BAN_PUBLISHED_PORTS must be port numbers with commas between them, as 80,443" >&2; exit 1 ;;
+esac
+for port in $(echo "$ports" | tr ',' ' '); do
+  if [ "${#port}" -gt 5 ] || [ "$port" -lt 1 ] || [ "$port" -gt 65535 ]; then
+    echo "aegis: AEGIS_BAN_PUBLISHED_PORTS names $port, which is not a port" >&2; exit 1
+  fi
+done
 case "$url" in
   *[!A-Za-z0-9.:/_-]*) echo "aegis: AEGIS_BAN_LAPI_URL holds a character an address does not" >&2; exit 1 ;;
 esac
 
 umask 077
 conf="${AEGIS_BAN_CONF:-/tmp/crowdsec-firewall-bouncer.yaml}"
+rules="${AEGIS_BAN_RULES:-/tmp/aegis-ban}"
+
+# rules FAMILY TABLE SET TYPE: one table, with the set the bouncer fills and the two chains.
+# `ct direction original` is the whole point: of any connection, only the packets travelling the
+# way its first packet travelled. From a banned address those are the connections IT opened. The
+# answers to a connection opened here travel the other way and are never matched. The second rule
+# is for packets that belong to no connection the kernel is following.
+write_rules() {
+  family="$1"; table="$2"; set="$3"; type="$4"
+  published=""
+  [ -z "$ports" ] || published=" ct original proto-dst { $(echo "$ports" | sed 's/,/, /g') }"
+  cat > "$rules.$family" <<RULES
+table $family $table
+delete table $family $table
+table $family $table {
+  set $set {
+    type $type
+    flags timeout
+  }
+  chain aegis-input {
+    type filter hook input priority -10; policy accept;
+    $family saddr @$set ct direction original counter drop
+    $family saddr @$set ct state invalid,untracked counter drop
+  }
+  chain aegis-forward {
+    type filter hook forward priority -10; policy accept;
+    $family saddr @$set ct direction original$published counter drop
+  }
+}
+RULES
+}
+write_rules ip crowdsec crowdsec-blacklists ipv4_addr
+write_rules ip6 crowdsec6 crowdsec6-blacklists ipv6_addr
+
+# IPv4 must load. A host with no IPv6 refuses the second table: said, and the bouncer is told.
+ipv6=true
+if [ "${AEGIS_BAN_WRITE_ONLY:-}" != 1 ]; then
+  nft -f "$rules.ip" || { echo "aegis: this host's firewall refused the ban rules; nothing is enforced" >&2; exit 1; }
+  if ! nft -f "$rules.ip6" 2>/dev/null; then
+    echo "aegis: this host's firewall has no IPv6 table; bans are enforced for IPv4 only" >&2
+    ipv6=false
+  fi
+fi
+
+# set-only: the bouncer fills the two sets above and makes no table, chain or rule of its own.
 cat > "$conf" <<SETTINGS
 mode: nftables
 update_frequency: 10s
@@ -48,26 +113,44 @@ deny_action: DROP
 deny_log: false
 supported_decisions_types:
   - ban
+blacklists_ipv4: crowdsec-blacklists
+blacklists_ipv6: crowdsec6-blacklists
 nftables:
   ipv4:
     enabled: true
-    set-only: false
+    set-only: true
     table: crowdsec
-    chain: crowdsec-chain
-    priority: -10
+    chain: aegis-input
   ipv6:
-    enabled: true
-    set-only: false
+    enabled: $ipv6
+    set-only: true
     table: crowdsec6
-    chain: crowdsec6-chain
-    priority: -10
-nftables_hooks:
-  - input
-  - forward
+    chain: aegis-input
 prometheus:
   enabled: false
 SETTINGS
-# For the tests: write the settings and stop.
+# For the tests: write the settings and the rules, and stop.
 [ "${AEGIS_BAN_WRITE_ONLY:-}" != 1 ] || exit 0
-echo "aegis: enforcing the engine's bans from $url on this host's firewall"
-exec /usr/local/bin/crowdsec-firewall-bouncer -c "$conf"
+
+# The tables are this script's, so this script removes them: when it is told to stop, and when the
+# bouncer ends by itself (a set nobody is keeping up to date must not go on refusing people).
+remove_tables() {
+  nft delete table ip crowdsec 2>/dev/null || true
+  nft delete table ip6 crowdsec6 2>/dev/null || true
+}
+if [ -n "$ports" ]; then where="the published ports $ports"; else where="every published port"; fi
+echo "aegis: enforcing the engine's bans from $url: on this host, and on $where; connections opened here are never refused"
+/usr/local/bin/crowdsec-firewall-bouncer -c "$conf" &
+bouncer=$!
+stopping=""
+trap 'stopping=1; kill -TERM "$bouncer" 2>/dev/null || true' TERM INT
+while kill -0 "$bouncer" 2>/dev/null; do
+  wait "$bouncer" 2>/dev/null || true
+done
+remove_tables
+if [ -n "$stopping" ]; then
+  echo "aegis: stopped; the two ban tables are removed"
+  exit 0
+fi
+echo "aegis: the bouncer ended by itself; the two ban tables are removed until it is started again" >&2
+exit 1
