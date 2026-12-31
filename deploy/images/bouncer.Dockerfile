@@ -4,8 +4,9 @@
 #
 # CrowdSec publishes the bouncer as a program and not as an image, so this image is the program,
 # fetched by its release and held to the checksum that release states (v0.0.38), beside a start
-# script. The program is statically linked and speaks to the kernel's nftables by itself: the image
-# carries no iptables, no ipset and no nft.
+# script. The program is statically linked and fills two nftables sets by itself. The rules that
+# use those sets are the start script's (see it for why), so the image carries nft, and nothing else:
+# no iptables and no ipset.
 FROM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f AS fetch
 ARG TARGETARCH
 ADD --checksum=sha256:3cb7ca302438ede690849218d585dee6cbba7915982f79f3dd45024a9eced31e \
@@ -16,6 +17,7 @@ RUN tar -xzf "/fetched/$TARGETARCH.tgz" -C /fetched --strip-components=1 \
  && install -m 0755 /fetched/crowdsec-firewall-bouncer /crowdsec-firewall-bouncer
 
 FROM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
+RUN apk add --no-cache nftables
 COPY --from=fetch /crowdsec-firewall-bouncer /usr/local/bin/crowdsec-firewall-bouncer
 COPY --chmod=0755 deploy/images/bouncer-start.sh /aegis-start.sh
 ENTRYPOINT ["/bin/sh", "/aegis-start.sh"]

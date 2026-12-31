@@ -46,11 +46,25 @@ docker compose --profile ban up -d
 It needs one secret file, `crowdsec-bouncer-key`: a random value of letters and digits, the same
 file on every host. The engine registers the bouncer from it, and the bouncer asks the engine for
 its decisions with it every ten seconds. `AEGIS_BAN_LAPI_URL` names the engine as the host reaches
-it. The bouncer keeps the bans in two firewall tables of its own, `crowdsec` and `crowdsec6`, on
-the way in to the host and on the way to every port a container publishes, so a banned address
-gets neither SSH nor a page of your website. It touches no other table and removes its own when
-it stops. Measured on 2026-12-22: a ban reached both chains within ten seconds, and the bouncer
-used 7 MiB of memory.
+it. The bans are kept in two firewall tables of its own, `crowdsec` and `crowdsec6`, on the way in
+to the host and on the way to the ports containers publish, so a banned address gets neither SSH
+nor a page of your website. It touches no other table and removes its own when it stops.
+
+**What a ban refuses, exactly.** A connection the banned address *opens*. Never the answer to a
+connection your host or one of your containers opened itself. This matters because the engine also
+holds CrowdSec's community list, some fifteen thousand addresses, and a product that fetches from
+other people's servers would otherwise lose every server whose address is on it. CrowdSec's own
+rule drops both; the rules here are AegisForge's (`deploy/images/bouncer-start.sh`).
+
+`AEGIS_BAN_PUBLISHED_PORTS` narrows the ban on published ports to the ones you name, as a visitor
+dials them: `80,443`. Leave it empty and every published port is covered. Name your website's
+ports when another published port must stay open to everyone, for example one your own devices
+connect to from addresses you do not choose.
+
+Checked on a real kernel on 2026-12-31 (`tests/live/ban_rules.sh`, which you can run): a banned
+address was refused by the host and by the website, another address was not, and a fetch from the
+host and from a container behind it to the banned address was answered. The release before this
+change refused both of those fetches.
 
 On Docker Desktop the bouncer's "host" is Docker's own virtual machine, not your computer, so the
 profile is for Linux hosts. A server set up by the older installer, `deploy/install/agent.sh`,

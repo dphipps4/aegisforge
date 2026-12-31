@@ -336,7 +336,7 @@ def test_the_bouncer_is_in_a_profile_of_its_own_with_the_hosts_network_and_one_c
     assert bouncer["read_only"] is True and not bouncer.get("privileged")
     assert "no-new-privileges:true" in bouncer["security_opt"]
     # Its key is a file in the secrets folder: nothing in its environment is one.
-    assert set(bouncer["environment"]) == {"AEGIS_BAN_LAPI_URL"}
+    assert set(bouncer["environment"]) == {"AEGIS_BAN_LAPI_URL", "AEGIS_BAN_PUBLISHED_PORTS"}
     assert [v["target"] for v in bouncer["volumes"]] == ["/run/aegisforge"] and bouncer["volumes"][0]["read_only"]
     # Nothing else in the application is on the host's network or may edit the firewall.
     for name, service in services.items():
@@ -355,14 +355,15 @@ def test_the_bouncer_is_the_pinned_program_held_to_its_releases_checksums():
     assert "curl" not in text and "wget" not in text, "what is fetched is fetched by ADD, against a checksum"
 
 
-def start_bouncer(tmp_path, key, url="http://127.0.0.1:8080"):
+def start_bouncer(tmp_path, key, url="http://127.0.0.1:8080", ports=""):
     secrets = tmp_path / "secrets"
     secrets.mkdir(exist_ok=True)
     if key is not None:
         (secrets / "crowdsec-bouncer-key").write_text(key)
     conf = tmp_path / "bouncer.yaml"
     env = {"PATH": os.environ["PATH"], "AEGIS_SECRETS_DIR": str(secrets), "AEGIS_BAN_CONF": str(conf),
-           "AEGIS_BAN_LAPI_URL": url, "AEGIS_BAN_WRITE_ONLY": "1", "AEGIS_BAN_WAIT_SECONDS": "1"}
+           "AEGIS_BAN_LAPI_URL": url, "AEGIS_BAN_WRITE_ONLY": "1", "AEGIS_BAN_WAIT_SECONDS": "1",
+           "AEGIS_BAN_RULES": str(tmp_path / "rules"), "AEGIS_BAN_PUBLISHED_PORTS": ports}
     return subprocess.run(["sh", str(BOUNCER_START)], capture_output=True, text=True, env=env, timeout=20), conf
 
 
@@ -374,9 +375,94 @@ def test_the_bouncers_settings_hold_its_key_only_in_a_file_no_one_else_can_read(
     assert oct(conf.stat().st_mode & 0o777) == "0o600"
     settings = yaml.safe_load(conf.read_text())
     assert settings["api_key"] == "abcDEF123+/=_-" and settings["api_url"] == "http://10.0.1.30:8080/"
-    assert settings["mode"] == "nftables" and settings["nftables_hooks"] == ["input", "forward"]
+    assert settings["mode"] == "nftables" and "nftables_hooks" not in settings
+    # The bouncer fills the two sets and writes no rule of its own: its rule would also drop the answers
+    # to connections this host opened. The sets it fills are the ones the start script's rules read.
+    for family, table, name in (("ipv4", "crowdsec", "crowdsec-blacklists"), ("ipv6", "crowdsec6", "crowdsec6-blacklists")):
+        assert settings["nftables"][family]["set-only"] is True and settings["nftables"][family]["table"] == table
+        assert settings[f"blacklists_{family}"] == name
     assert settings["deny_action"] == "DROP" and settings["supported_decisions_types"] == ["ban"]
     assert settings["log_mode"] == "stdout", "the root file system is read-only: it has no log file to write"
+
+
+def rules_of(tmp_path, ports=""):
+    done, _conf = start_bouncer(tmp_path, "abc123\n", ports=ports)
+    assert done.returncode == 0, done.stderr
+    return (tmp_path / "rules.ip").read_text(), (tmp_path / "rules.ip6").read_text()
+
+
+def test_a_ban_refuses_what_the_banned_address_opens_and_never_the_answer_to_what_this_host_opened(tmp_path):
+    """The engine also holds the community's list, some fifteen thousand addresses. CrowdSec's own rule
+    drops every packet from a listed address, the answers to this host's own fetches too. Checked on a
+    real kernel by tests/live/ban_rules.sh; held here to the words that make it so."""
+    v4, v6 = rules_of(tmp_path)
+    for text, family, table, name, kind in ((v4, "ip", "crowdsec", "crowdsec-blacklists", "ipv4_addr"),
+                                            (v6, "ip6", "crowdsec6", "crowdsec6-blacklists", "ipv6_addr")):
+        drops = [line.strip() for line in text.splitlines() if line.strip().endswith("drop")]
+        assert len(drops) == 3
+        for line in drops:
+            assert line.startswith(f"{family} saddr @{name} "), line
+            assert "ct direction original" in line or "ct state invalid,untracked" in line, \
+                "no rule drops a packet only because of where it came from"
+        assert f"table {family} {table} {{" in text and f"type {kind}" in text and "flags timeout" in text
+        assert "hook input priority -10" in text and "hook forward priority -10" in text
+        assert "policy drop" not in text and text.count("policy accept") == 2
+        # Loaded again over a table left by a start that was killed: made, removed, made.
+        assert text.startswith(f"table {family} {table}\ndelete table {family} {table}\n")
+    assert "proto-dst" not in v4 + v6, "with no port named, every published port is covered"
+
+
+def test_named_published_ports_are_matched_by_the_port_the_visitor_dialed(tmp_path):
+    v4, v6 = rules_of(tmp_path, ports="80,443")
+    for text in (v4, v6):
+        forward = text.split("chain aegis-forward", 1)[1]
+        assert "ct direction original meta l4proto { tcp, udp } ct original proto-dst { 80, 443 } counter drop" in forward
+        # The host's own ports are refused always: the port list is for published ports only.
+        assert "proto-dst" not in text.split("chain aegis-forward", 1)[0]
+
+
+def test_a_port_named_twice_is_written_once(tmp_path):
+    v4, _ = rules_of(tmp_path, ports="443,80,443")
+    assert "proto-dst { 80, 443 } counter drop" in v4
+
+
+def test_told_to_stop_while_it_waits_for_its_key_it_ends_at_once(tmp_path):
+    """It is the first program in its container: a signal with no handler is thrown away, and Docker
+    then kills it ten seconds later. So the handler is set before anything else."""
+    import signal
+    import time
+    secrets = tmp_path / "secrets"
+    secrets.mkdir()
+    env = {"PATH": os.environ["PATH"], "AEGIS_SECRETS_DIR": str(secrets), "AEGIS_BAN_CONF": str(tmp_path / "c"),
+           "AEGIS_BAN_RULES": str(tmp_path / "rules"), "AEGIS_BAN_WAIT_SECONDS": "30"}
+    waiting = subprocess.Popen(["sh", str(BOUNCER_START)], stderr=subprocess.PIPE, text=True, env=env)
+    try:
+        time.sleep(1.5)
+        began = time.monotonic()
+        waiting.send_signal(signal.SIGTERM)
+        assert waiting.wait(timeout=10) == 0 and time.monotonic() - began < 5
+    finally:
+        if waiting.poll() is None:
+            waiting.kill()
+    text = BOUNCER_START.read_text()
+    assert text.index("trap ") < text.index('until [ -s "$key_file" ]'), "the handler comes before the first wait"
+
+
+@pytest.mark.parametrize("ports", ["80;drop", "80, 443", ",80", "80,", "80,,443", "0", "70000", "http", "80 }", "0080", "00080"])
+def test_the_bouncer_refuses_a_port_list_that_would_change_its_rules(tmp_path, ports):
+    done, conf = start_bouncer(tmp_path, "abc123\n", ports=ports)
+    assert done.returncode == 1 and "AEGIS_BAN_PUBLISHED_PORTS" in done.stderr
+    assert not conf.exists() and not (tmp_path / "rules.ip").exists()
+
+
+def test_the_script_removes_its_two_tables_when_it_stops_and_when_the_bouncer_ends_by_itself():
+    text = BOUNCER_START.read_text()
+    tail = text.split('[ "${AEGIS_BAN_WRITE_ONLY:-}" != 1 ] || exit 0', 1)[1]
+    assert "exec " not in tail, "the script stays, so it can remove the tables after the bouncer"
+    assert "nft delete table ip crowdsec" in tail and "nft delete table ip6 crowdsec6" in tail
+    assert text.index("trap ") < text.index("remove_tables\n") and "kill -TERM" in tail
+    image = (REPO / "deploy" / "images" / "bouncer.Dockerfile").read_text()
+    assert "apk add --no-cache nftables" in image
 
 
 @pytest.mark.parametrize("key, url, complaint", [

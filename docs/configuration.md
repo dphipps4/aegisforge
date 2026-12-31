@@ -70,6 +70,7 @@ with its default, and a test keeps this page and that file the same.
 | Variable | Default | What it is |
 |---|---|---|
 | `AEGIS_BAN_LAPI_URL` | `http://127.0.0.1:8080` | The CrowdSec engine as this host reaches it: its published port on the core host, the core host's private address on port 8080 on any other host. |
+| `AEGIS_BAN_PUBLISHED_PORTS` | (empty) | Empty: every published port. Otherwise the ports containers publish on which a banned address is refused, as a visitor dials them: `80,443`. The host's own ports are refused always. A connection the host or a container opened itself is never refused. |
 
 ### The `tune` profile
 
